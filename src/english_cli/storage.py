@@ -24,7 +24,7 @@ def _now() -> str:
 class Database:
     """SQLite persistence and one-time, non-destructive legacy cache import."""
 
-    schema_version = 1
+    schema_version = 2
 
     def __init__(
         self,
@@ -130,6 +130,10 @@ class Database:
                 CREATE TABLE IF NOT EXISTS metadata (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    setting_key TEXT PRIMARY KEY,
+                    setting_value TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_srs_due_date ON srs_state(due_date);
                 CREATE INDEX IF NOT EXISTS idx_review_word_date
@@ -572,6 +576,45 @@ class Database:
                     created_at = excluded.created_at
                 """,
                 (document_id, unique_source, content, _now()),
+            )
+
+    def get_ai_settings(self) -> dict[str, str]:
+        defaults = {
+            "provider": "freellmapi",
+            "endpoint": "http://localhost:3001/v1/chat/completions",
+            "model": "auto:fast",
+        }
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT setting_key, setting_value FROM app_settings
+                WHERE setting_key IN ('ai_provider', 'ai_endpoint', 'ai_model')
+                """
+            ).fetchall()
+        stored = {row["setting_key"]: row["setting_value"] for row in rows}
+        return {
+            "provider": stored.get("ai_provider", defaults["provider"]),
+            "endpoint": stored.get("ai_endpoint", defaults["endpoint"]),
+            "model": stored.get("ai_model", defaults["model"]),
+        }
+
+    def save_ai_settings(
+        self, provider: str, endpoint: str, model: str
+    ) -> None:
+        values = {
+            "ai_provider": provider,
+            "ai_endpoint": endpoint,
+            "ai_model": model,
+        }
+        with self._connect() as connection:
+            connection.executemany(
+                """
+                INSERT INTO app_settings(setting_key, setting_value)
+                VALUES (?, ?)
+                ON CONFLICT(setting_key) DO UPDATE SET
+                    setting_value = excluded.setting_value
+                """,
+                values.items(),
             )
 
 

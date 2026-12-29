@@ -18,6 +18,7 @@ const titles = {
   dictionary: "Dictionary",
   review: "Review your words",
   statistics: "Your statistics",
+  "ai-settings": "AI API settings",
 };
 
 function element(id) {
@@ -55,6 +56,7 @@ function showView(name) {
   });
   element("page-title").textContent = titles[name] || titles.home;
   if (name === "statistics") state.backend.loadStats();
+  if (name === "ai-settings") state.backend.loadAISettings();
   if (name === "review" && state.cards.length === 0) state.backend.loadDueCards();
 }
 
@@ -101,6 +103,42 @@ function renderStats(stats) {
     row.append(date, total);
     return row;
   }));
+}
+
+function renderAISettings(settings) {
+  state.aiSettings = settings;
+  element("ai-provider").replaceChildren(...settings.providers.map((provider) => {
+    const option = document.createElement("option");
+    option.value = provider.id;
+    option.textContent = provider.label;
+    return option;
+  }));
+  element("ai-provider").value = settings.provider;
+  element("ai-endpoint").value = settings.saved_endpoint;
+  element("ai-model").value = settings.saved_model;
+  element("endpoint-source").textContent = settings.endpoint_source === "environment"
+    ? `Active override: ${settings.endpoint} (FLA_URL / ENGLISH_CLI_ROUTER_URL).`
+    : "Saved in this app's local settings.";
+  element("model-source").textContent = settings.model_source === "environment"
+    ? `Active override: ${settings.model} (FLA_MODEL).`
+    : "Saved in this app's local settings.";
+
+  const keyStatus = settings.api_key;
+  const statusText = element("api-key-status");
+  const setKey = element("set-api-key");
+  const clearKey = element("clear-api-key");
+  setKey.disabled = !keyStatus.secure_storage_available || keyStatus.source === "environment";
+  clearKey.disabled = keyStatus.source !== "system keyring";
+  if (keyStatus.configured) {
+    statusText.textContent = `API key available from ${keyStatus.source}.`;
+  } else if (keyStatus.error) {
+    statusText.textContent = keyStatus.error;
+  } else {
+    statusText.textContent = "No API key configured.";
+  }
+  element("keyring-note").textContent = keyStatus.source === "environment"
+    ? "FLA_KEY from the environment or .env takes priority. Remove it there to manage the key in this app."
+    : "The key is entered in a native password dialog and stored in your system keyring, never in SQLite or the web page.";
 }
 
 function renderWord(entry) {
@@ -387,6 +425,17 @@ function onBackendEvent(name, payloadText) {
     state.backend.loadStats();
   } else if (name === "stats") {
     renderStats(payload);
+  } else if (name === "ai-settings") {
+    renderAISettings(payload);
+    showStatus("AI settings loaded.");
+  } else if (name === "ai-settings-saved") {
+    renderAISettings(payload);
+    showStatus("AI settings saved.");
+  } else if (name === "ai-key-saved" || name === "ai-key-cleared") {
+    renderAISettings(payload);
+    showStatus(name === "ai-key-saved" ? "API key saved in the system keyring." : "Saved API key removed.");
+  } else if (name === "ai-test") {
+    showStatus(`${payload.message}: ${payload.response}`);
   }
 }
 
@@ -456,6 +505,29 @@ function bindInterface() {
     state.backend.loadDueCards();
   });
   element("refresh-stats").addEventListener("click", () => state.backend.loadStats());
+  element("ai-settings-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    showStatus("Saving AI settings…");
+    state.backend.saveAISettings(JSON.stringify({
+      provider: element("ai-provider").value,
+      endpoint: element("ai-endpoint").value.trim(),
+      model: element("ai-model").value.trim(),
+    }));
+  });
+  element("test-ai-connection").addEventListener("click", () => {
+    showStatus("Testing the AI endpoint…");
+    state.backend.testAIConnection(JSON.stringify({
+      provider: element("ai-provider").value,
+      endpoint: element("ai-endpoint").value.trim(),
+      model: element("ai-model").value.trim(),
+    }));
+  });
+  element("set-api-key").addEventListener("click", () => {
+    state.backend.setAPIKey();
+  });
+  element("clear-api-key").addEventListener("click", () => {
+    state.backend.clearAPIKey();
+  });
   document.addEventListener("keydown", (event) => {
     const target = event.target;
     const candidateOption = state.activeView === "reader"

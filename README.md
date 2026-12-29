@@ -35,11 +35,22 @@ Install and launch the desktop app:
 .venv/bin/english_cli_gui
 ```
 
-The desktop app has Home, Read & collect, Dictionary, Review, and Statistics views.
+The desktop app has Home, Read & collect, Dictionary, Review, Statistics, and AI
+settings views.
 Its HTML/CSS/JavaScript frontend communicates with Python through Qt WebChannel.
 The reader keeps `j` / `k` or arrow navigation, `Space`, `a`, `Enter`, `q` / `Esc`,
 and Page Up / Page Down. Review keeps the `1`-`4` ratings. The `desktop` extra
-installs PySide6, including Qt WebEngine and WebChannel.
+installs PySide6, including Qt WebEngine and WebChannel, plus `keyring` for secure
+API-key storage.
+
+AI settings let you configure the current FreeLLMAPI-compatible endpoint and model
+without editing code. The API key is requested in a native password dialog and
+stored in the operating system keyring; it is not saved in SQLite or sent to the
+HTML frontend. On Linux, an unlocked Secret Service keyring must be available.
+`FLA_KEY`, `FLA_URL` / `ENGLISH_CLI_ROUTER_URL`, and `FLA_MODEL` from the process
+environment or `.env` take precedence over values saved in the app. Remove those
+overrides to manage the corresponding values in AI settings. The connection test
+sends a small prompt to the configured endpoint.
 
 To build a one-folder desktop bundle for the current operating system:
 

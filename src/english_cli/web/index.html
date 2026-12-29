@@ -17,6 +17,7 @@
         <button class="nav-item" data-view="dictionary"><span>⌕</span> Dictionary</button>
         <button class="nav-item" data-view="review"><span>↻</span> Review</button>
         <button class="nav-item" data-view="statistics"><span>▥</span> Statistics</button>
+        <button class="nav-item" data-view="ai-settings"><span>⚙</span> AI settings</button>
       </nav>
       <div class="sidebar-note">Offline-first learning<br><span>Keyboard shortcuts ready</span></div>
     </aside>
@@ -56,6 +57,41 @@
       </section>
       <section id="statistics" class="view">
         <div class="section-heading"><div><p class="eyebrow">CONSISTENCY BUILDS FLUENCY</p><h2>Your statistics</h2></div><button id="refresh-stats" class="secondary">Refresh</button></div><div id="full-stats" class="stats-grid"></div><div class="panel"><p class="eyebrow">COMING UP</p><h3>Upcoming reviews</h3><div id="upcoming-list" class="upcoming-list"></div></div>
+      </section>
+      <section id="ai-settings" class="view">
+        <div class="panel settings-panel">
+          <p class="eyebrow">OPTIONAL TUTOR CONNECTION</p>
+          <h2>AI API settings</h2>
+          <p class="muted">Configure the provider used for examples, reading glossaries, and recall feedback. The app currently supports FreeLLMAPI through its OpenAI-compatible chat-completions endpoint.</p>
+          <form id="ai-settings-form">
+            <label class="settings-field">Provider
+              <select id="ai-provider">
+                <option value="freellmapi">FreeLLMAPI (OpenAI-compatible)</option>
+              </select>
+              <small>Additional providers can be added here as integrations are supported.</small>
+            </label>
+            <label class="settings-field">Chat completions endpoint
+              <input id="ai-endpoint" type="url" required>
+              <small id="endpoint-source"></small>
+            </label>
+            <label class="settings-field">Model
+              <input id="ai-model" type="text" maxlength="128" required>
+              <small id="model-source"></small>
+            </label>
+            <div class="keyring-card">
+              <div><strong>API key</strong><p id="api-key-status" class="muted">Checking secure storage…</p></div>
+              <div class="key-actions">
+                <button id="set-api-key" class="secondary" type="button">Add / replace key</button>
+                <button id="clear-api-key" class="text-button" type="button">Remove saved key</button>
+              </div>
+              <small id="keyring-note">The key is entered in a native password dialog and stored in your system keyring, never in SQLite or the web page.</small>
+            </div>
+            <div class="settings-actions">
+              <button id="save-ai-settings" class="primary" type="submit">Save settings</button>
+              <button id="test-ai-connection" class="secondary" type="button">Test connection</button>
+            </div>
+          </form>
+        </div>
       </section>
       <footer>Built for thoughtful, steady learning <span>·</span> Your data stays on this device</footer>
     </main>

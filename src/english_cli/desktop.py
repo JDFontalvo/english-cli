@@ -12,7 +12,14 @@ try:
     from PySide6.QtWebChannel import QWebChannel
     from PySide6.QtWebEngineCore import QWebEnginePage
     from PySide6.QtWebEngineWidgets import QWebEngineView
-    from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox
+    from PySide6.QtWidgets import (
+        QApplication,
+        QFileDialog,
+        QInputDialog,
+        QLineEdit,
+        QMainWindow,
+        QMessageBox,
+    )
 except ModuleNotFoundError as exc:
     if exc.name and exc.name.startswith("PySide6"):
         raise SystemExit(
@@ -29,6 +36,14 @@ from .services import (
     get_statistics,
     lookup_word,
     submit_review,
+    test_ai_connection,
+)
+from .ai_config import (
+    api_key_status,
+    clear_api_key,
+    effective_ai_settings,
+    save_api_key,
+    validate_ai_settings,
 )
 from .storage import Database
 
@@ -225,6 +240,70 @@ class Backend(QObject):
     @Slot()
     def loadStats(self) -> None:
         self._submit("stats", lambda: get_statistics(self.database))
+
+    @Slot()
+    def loadAISettings(self) -> None:
+        self._submit(
+            "ai-settings",
+            lambda: effective_ai_settings(self.database),
+        )
+
+    @Slot(str)
+    def saveAISettings(self, settings_json: str) -> None:
+        try:
+            settings = validate_ai_settings(json.loads(settings_json))
+
+            def save() -> dict[str, Any]:
+                self.database.save_ai_settings(**settings)
+                return effective_ai_settings(self.database)
+
+            self._submit("ai-settings-saved", save)
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            self._invalid_payload("ai-settings", exc)
+
+    @Slot(str)
+    def testAIConnection(self, settings_json: str) -> None:
+        try:
+            settings = validate_ai_settings(json.loads(settings_json))
+            self._submit(
+                "ai-test",
+                lambda: test_ai_connection(
+                    settings["endpoint"],
+                    settings["model"],
+                ),
+            )
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            self._invalid_payload("ai-test", exc)
+
+    @Slot()
+    def setAPIKey(self) -> None:
+        key, accepted = QInputDialog.getText(
+            self.parent(),
+            "Set AI API key",
+            "API key (saved in the system keyring):",
+            QLineEdit.EchoMode.Password,
+        )
+        if not accepted:
+            return
+        try:
+            save_api_key(key)
+            self.event.emit(
+                "ai-key-saved",
+                json.dumps(effective_ai_settings(self.database), ensure_ascii=False),
+            )
+        except (RuntimeError, ValueError) as exc:
+            self._invalid_payload("ai-key", exc)
+
+    @Slot()
+    def clearAPIKey(self) -> None:
+        try:
+            clear_api_key()
+            self.event.emit(
+                "ai-key-cleared",
+                json.dumps(effective_ai_settings(self.database), ensure_ascii=False),
+            )
+        except (RuntimeError, ValueError) as exc:
+            self._invalid_payload("ai-key", exc)
 
     @Slot(result=str)
     def chooseDocument(self) -> str:

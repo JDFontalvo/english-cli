@@ -1,14 +1,15 @@
 # -*- mode: python ; coding: utf-8 -*-
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_data_files, collect_entry_point
 
 
 root = Path(SPECPATH)
+keyring_datas, keyring_backends = collect_entry_point("keyring.backends")
 datas = collect_data_files(
     "english_cli",
     includes=["assets/*.svg", "web/*.html", "web/*.css", "web/*.js"],
-)
+) + keyring_datas
 
 a = Analysis(
     [str(root / "scripts" / "desktop_entry.py")],
@@ -16,6 +17,8 @@ a = Analysis(
     binaries=[],
     datas=datas,
     hiddenimports=[
+        "keyring",
+        *keyring_backends,
         "PySide6.QtWebChannel",
         "PySide6.QtWebEngineCore",
         "PySide6.QtWebEngineWidgets",

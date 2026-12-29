@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import re
 import urllib.error
 import urllib.parse
@@ -9,6 +10,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from .ai_config import api_key_status
 from .filtering import find_candidates
 from .glossary import chunk_items
 from .llm_helper import ask_llm
@@ -287,3 +289,28 @@ def evaluate_recall(
 
 def get_statistics(database: Database | None = None) -> dict[str, Any]:
     return (database or default_database()).get_stats()
+
+
+def test_ai_connection(
+    endpoint: str,
+    model: str,
+) -> dict[str, str]:
+    status = api_key_status()
+    if status.get("error"):
+        raise RuntimeError(status["error"])
+    if not status["configured"]:
+        raise ValueError("Add an API key in AI settings before testing the connection")
+    model = os.environ.get("FLA_MODEL") or model
+    response = ask_llm(
+        "Reply with exactly: OK",
+        system="You are testing an API connection. Reply only with OK.",
+        model=model,
+        timeout=20,
+        max_tokens=20,
+        endpoint=endpoint,
+    )
+    if not response:
+        raise RuntimeError(
+            "The API did not return a response. Check the endpoint, model, key, and network."
+        )
+    return {"message": "Connection succeeded", "response": response}
