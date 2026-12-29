@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 try:
     from PySide6.QtCore import QObject, QRunnable, QThreadPool, QUrl, Qt, Signal, Slot
+    from PySide6.QtGui import QIcon
     from PySide6.QtWebChannel import QWebChannel
     from PySide6.QtWebEngineCore import QWebEnginePage
     from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -30,6 +31,10 @@ from .services import (
     submit_review,
 )
 from .storage import Database
+
+
+def _icon_path() -> Path:
+    return Path(__file__).with_name("assets") / "english-cli.svg"
 
 
 class WorkerSignals(QObject):
@@ -245,6 +250,7 @@ class MainWindow(QMainWindow):
     def __init__(self, database: Database) -> None:
         super().__init__()
         self.setWindowTitle("English CLI")
+        self.setWindowIcon(QIcon(str(_icon_path())))
         self.resize(1120, 780)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.view = QWebEngineView(self)
@@ -271,6 +277,7 @@ class MainWindow(QMainWindow):
 def main() -> None:
     app = QApplication(sys.argv)
     app.setApplicationName("English CLI")
+    app.setWindowIcon(QIcon(str(_icon_path())))
     try:
         database = Database()
     except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:

@@ -26,4 +26,4 @@ english_cli_gui = "english_cli.desktop:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-english_cli = ["web/*.html", "web/*.css", "web/*.js"]
+english_cli = ["assets/*.svg", "web/*.html", "web/*.css", "web/*.js"]

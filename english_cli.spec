@@ -7,7 +7,7 @@ from PyInstaller.utils.hooks import collect_data_files
 root = Path(SPECPATH)
 datas = collect_data_files(
     "english_cli",
-    includes=["web/*.html", "web/*.css", "web/*.js"],
+    includes=["assets/*.svg", "web/*.html", "web/*.css", "web/*.js"],
 )
 
 a = Analysis(
