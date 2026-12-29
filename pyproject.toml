@@ -5,19 +5,25 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "english-cli"
 version = "0.1.0"
-description = "Cross-platform console entrypoints for the English learning CLI"
-requires-python = ">=3.9"
+description = "Keyboard-first English learning CLI and PySide6 desktop app"
+requires-python = ">=3.10"
 
 [project.optional-dependencies]
 pdf = ["pypdf>=4"]
 pdf-plumber = ["pdfplumber>=0.11"]
 test = ["pytest>=8"]
+desktop = ["PySide6>=6.6"]
+package = ["pyinstaller>=6"]
 
 [project.scripts]
 english_cli = "english_cli.cli:main"
 dict = "english_cli.cli:dict_main"
 review = "english_cli.cli:review_main"
 reader = "english_cli.cli:reader_main"
+english_cli_gui = "english_cli.desktop:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+english_cli = ["web/*.html", "web/*.css", "web/*.js"]

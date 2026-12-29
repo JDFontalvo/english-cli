@@ -15,8 +15,14 @@ from llm_helper import ask_llm
 try:
     sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src")))
     from english_cli.paths import cache_dir
+    from english_cli.services import submit_review as submit_review_service
+    from english_cli.sm2 import update_sm2 as shared_update_sm2
+    from english_cli.storage import Database
     CACHE_DIR = str(cache_dir())
 except ImportError:
+    submit_review_service = None
+    shared_update_sm2 = None
+    Database = None
     CACHE_DIR = os.path.expanduser("~/.cache/dict")
 
 # ANSI Color Codes
@@ -32,6 +38,12 @@ DICT_CACHE = os.path.join(CACHE_DIR, "dict_cache.json")
 SRS_CACHE = os.path.join(CACHE_DIR, "srs_cache.json")
 
 def load_json(filepath):
+    if Database is not None:
+        store = Database(legacy_cache=CACHE_DIR)
+        if os.path.basename(filepath) == "dict_cache.json":
+            return store.get_all_words()
+        if os.path.basename(filepath) == "srs_cache.json":
+            return store.get_srs_cache()
     if os.path.exists(filepath):
         try:
             with open(filepath, "r", encoding="utf-8") as f:
@@ -41,6 +53,19 @@ def load_json(filepath):
     return {}
 
 def save_json(filepath, data):
+    if Database is not None:
+        store = Database(legacy_cache=CACHE_DIR)
+        if os.path.basename(filepath) == "srs_cache.json":
+            store.save_srs_cache(data)
+            return
+        if os.path.basename(filepath) == "dict_cache.json":
+            for word, entry in data.items():
+                store.save_word(
+                    word,
+                    entry.get("definitions", []),
+                    entry.get("examples"),
+                )
+            return
     os.makedirs(os.path.dirname(filepath), exist_ok=True)
     with open(filepath, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=4, ensure_ascii=False)
@@ -91,6 +116,8 @@ def get_due_words(dict_data, srs_data):
     return due_words
 
 def update_sm2(choice, reps, interval, ease):
+    if shared_update_sm2 is not None:
+        return shared_update_sm2(choice, reps, interval, ease)
     if choice == 1:
         reps = 0
         interval = 1
@@ -229,8 +256,21 @@ def run_review():
                 return
 
         stats = srs_data[word]
-        reps, interval, ease = update_sm2(int(choice), stats["reps"], stats["interval"], stats["ease"])
-        next_date = datetime.date.today() + datetime.timedelta(days=interval)
+        if submit_review_service is not None:
+            state = submit_review_service(
+                word,
+                int(choice),
+                database=Database(legacy_cache=CACHE_DIR),
+            )
+            reps = state["repetitions"]
+            interval = state["interval"]
+            ease = state["ease_factor"]
+            next_date = datetime.date.fromisoformat(state["due_date"])
+        else:
+            reps, interval, ease = update_sm2(
+                int(choice), stats["reps"], stats["interval"], stats["ease"]
+            )
+            next_date = datetime.date.today() + datetime.timedelta(days=interval)
         srs_data[word].update({
             "reps": reps,
             "interval": interval,

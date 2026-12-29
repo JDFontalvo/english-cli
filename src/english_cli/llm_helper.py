@@ -53,5 +53,12 @@ def ask_llm(
         with urllib.request.urlopen(request, timeout=timeout) as response:
             data = json.loads(response.read().decode("utf-8"))
             return data["choices"][0]["message"]["content"].strip()
-    except (urllib.error.URLError, KeyError, IndexError, TimeoutError):
+    except (
+        urllib.error.URLError,
+        KeyError,
+        IndexError,
+        TimeoutError,
+        TypeError,
+        json.JSONDecodeError,
+    ):
         return None

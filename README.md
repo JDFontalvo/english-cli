@@ -1,11 +1,12 @@
 # English Learning CLI Ecosystem
 
-This repository contains the legacy Linux/Fish workflow and an optional cross-platform Python package layer.
+This repository contains the terminal workflow and a cross-platform Python package with an optional PySide6 desktop app.
 
 The two supported workflow layers are deliberately non-destructive:
 
-- Legacy: `~/scripts/` and `~/.cache/dict/` remain the day-to-day Linux workflow.
-- Portable: console scripts and `python -m` entrypoints backed by `src/english_cli/`.
+- Terminal: console scripts, the interactive launcher, and `python -m` entrypoints.
+- Desktop: a PySide6 + Qt WebEngine interface backed by the same Python services and SQLite database.
+- Existing JSON/TXT caches are imported once and left intact as a non-destructive migration source.
 
 **The core product is the frictionless learning loop, not the individual scripts.** Fast,
 one-word commands, keyboard/mouse chapter triage, cached lookups, and spaced recall must
@@ -16,7 +17,7 @@ feel more natural than manually editing files or starting a larger application.
 - **English-only immersion:** Glossaries and definitions stay in English by default. Do not translate generated glossaries into Spanish. Learners prefer deducing meaning from definitions, context sentences, or external image lookup.
 - **Zero-waste AI routing:** Extract candidates locally first, let the learner select unknown words, and only then call the LLM for the selected subset. Do not generate glossaries for every extracted word upfront.
 - **Compound-vocabulary filtering:** `known_words.txt` is a growing personal filter. It may be seeded with CEFR A1-B1 or high-frequency lists and expanded during chapter triage so later chapters surface B2/C1/C2 and domain vocabulary.
-- **Non-destructive evolution:** Keep legacy scripts and cache-compatible behavior while adding the portable package layer.
+- **Non-destructive evolution:** Preserve legacy scripts and import existing cache files without rewriting them; SQLite is the shared live store.
 
 ## 2. Installation
 
@@ -26,6 +27,29 @@ Use a virtual environment on externally managed Python installations:
 python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[pdf,test]'
 ```
+
+Install and launch the desktop app:
+
+```bash
+.venv/bin/python -m pip install -e '.[desktop,pdf]'
+.venv/bin/english_cli_gui
+```
+
+The desktop app has Home, Read & collect, Dictionary, Review, and Statistics views.
+Its HTML/CSS/JavaScript frontend communicates with Python through Qt WebChannel.
+The reader keeps `j` / `k` or arrow navigation, `Space`, `a`, `Enter`, `q` / `Esc`,
+and Page Up / Page Down. Review keeps the `1`-`4` ratings. The `desktop` extra
+installs PySide6, including Qt WebEngine and WebChannel.
+
+To build a one-folder desktop bundle for the current operating system:
+
+```bash
+.venv/bin/python -m pip install -e '.[desktop,pdf,package]'
+.venv/bin/pyinstaller --noconfirm --clean english_cli.spec
+```
+
+The bundle is written to `dist/EnglishCLI/`. Build separately on each target OS;
+Qt WebEngine bundles platform-specific libraries and is not a cross-OS build.
 
 Install the PDF extra in one of these forms:
 
@@ -42,6 +66,7 @@ dict "serendipity" -e
 review
 review --stats
 reader document.pdf
+english_cli_gui
 ```
 
 Python module entrypoints are also available:
@@ -283,9 +308,15 @@ Configuration precedence is:
 Default locations are:
 
 - Cache: `~/.cache/dict/`
-- Portable data directory: `~/.local/share/english-cli/`
+- SQLite database: `~/.local/share/english-cli/english-cli.sqlite3`
+- SQLite data directory override: `$XDG_DATA_HOME/english-cli/`
+- Portable data directory override: `$ENGLISH_CLI_DATA_DIR/` (or `$ENGLISH_CLI_HOME/`)
 - Data cache override: `$XDG_CACHE_HOME/dict/`
 
+On first startup, English CLI imports `dict_cache.json`, `srs_cache.json`,
+`known_words.txt`, and Markdown glossaries from the cache directory into SQLite.
+The source files are not changed or removed. Import errors are shown and can be
+corrected before retrying. The CLI and desktop app then use the same SQLite data.
 Cache and personal data must not contain API keys.
 
 ## 4. Module Contracts
@@ -310,9 +341,9 @@ Contract:
 ### `dict.py`
 
 - Supports direct lookup and `dict <word> -e`.
-- Normalizes lookup keys to lowercase and stores entries in `dict_cache.json`.
+- Normalizes lookup keys to lowercase and stores entries in SQLite.
 - Serves cached entries immediately when offline.
-- Is invoked by `reader.py` as a subprocess for each selected word:
+- The terminal reader may invoke it as a subprocess for each selected word:
 
 ```bash
 python3 scripts/dict.py <word> -e
@@ -323,7 +354,7 @@ python3 scripts/dict.py <word> -e
 - Uses SM-2 scheduling with repetition count, ease factor, interval, next due date, and optional last-reviewed date.
 - Default mode runs an active-recall session with AI feedback, word reveal, definitions, examples, and a 1-4 self-rating.
 - `--stats` prints SRS statistics without starting a review session.
-- Reads entries from `dict_cache.json`, so words queued by `reader.py` become reviewable.
+- Reads entries from SQLite, so words queued by either interface become reviewable.
 
 ### `reader.py`
 
@@ -373,9 +404,24 @@ The reader uses a reversed, zero-waste workflow:
 
 The `curses` UI is primarily POSIX. On Windows, run reader inside WSL2 or use Windows Terminal connected to WSL. The keyboard-only path must remain functional even in terminals with partial mouse support.
 
-## 7. Cache and Data Schemas
+## 7. SQLite and Legacy Data Schemas
 
-These cache files mirror legacy `~/.cache/dict/` while respecting `XDG_CACHE_HOME` and other portable overrides.
+SQLite is the active store. These legacy files remain supported as a one-time import
+format; importing never deletes or rewrites them. The database is located under the
+application data directory and can be backed up as a single file while English CLI is
+closed.
+
+The database schema is initialized by the application and contains:
+
+- `words`, `definitions`, and `examples` for the dictionary;
+- `srs_state` for the current SM-2 schedule;
+- `review_log` for rating history (typed recall answers are not stored);
+- `known_words` for the local vocabulary filter;
+- `documents`, `document_words`, and `glossaries` for reader triage.
+
+The app uses SQLite foreign keys and transactions. The CLI and desktop front end share
+the same database; JSON/TXT files below describe supported legacy import formats, not
+the live store.
 
 ### `known_words.txt`
 
@@ -411,7 +457,9 @@ Object keyed by normalized lowercase word:
 }
 ```
 
-The legacy cache does not require `metadata`. New fields such as source book or exact source sentence must remain backward-compatible.
+The importer accepts entries without `metadata`. The active database stores word,
+definition, example, SRS, known-word, document, glossary, and review-history records
+in related tables.
 
 ### `srs_cache.json`
 
@@ -457,15 +505,13 @@ Generated definitions and examples must remain English-only.
 Keep code and personal data in separate repositories:
 
 - Code repository: scripts, package, tests, `.env.example`, `.gitignore`, and documentation.
-- Private data repository: `known_words.txt`, `dict_cache.json`, `srs_cache.json`, and `glossaries/`.
+- Private data backup: the SQLite database.
 
 Synchronization rules:
 
-- Merge `known_words.txt` as a set union.
-- Deduplicate known words after synchronization.
-- Reconcile JSON objects by word rather than replacing an entire cache.
-- Merge nested cache fields without dropping legacy fields.
-- Do not blindly overwrite older or newer cache copies.
+- Do not sync the active SQLite file while the app is running or overwrite a newer copy blindly.
+- For multi-device use, export and reconcile records by normalized word, then import them;
+  a future sync feature should merge records rather than copy a live database file.
 - Never sync `.env`, API keys, virtual environments, build output, or OS artifacts.
 - Keep personal data in a private repository or encrypted storage.
 
@@ -581,4 +627,4 @@ Optional backlog items:
 - Promote cards to `known_words.txt` after a 30+ day interval or a different configurable mastery threshold.
 - Add clipboard input mode with `--clip` for short articles and selected terminal text.
 - Add optional desktop notifications or a terminal due-card summary.
-- Add a single private-data sync command with set unions for known words and merge-safe JSON reconciliation.
+- Add a single private-data sync command with set unions and merge-safe record reconciliation.

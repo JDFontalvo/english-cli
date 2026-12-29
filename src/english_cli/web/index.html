@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>English CLI</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark">E</span><span>English<span class="brand-light"> CLI</span></span></div>
+      <nav aria-label="Main navigation">
+        <button class="nav-item active" data-view="home"><span>⌂</span> Home</button>
+        <button class="nav-item" data-view="reader"><span>▤</span> Read & collect</button>
+        <button class="nav-item" data-view="dictionary"><span>⌕</span> Dictionary</button>
+        <button class="nav-item" data-view="review"><span>↻</span> Review</button>
+        <button class="nav-item" data-view="statistics"><span>▥</span> Statistics</button>
+      </nav>
+      <div class="sidebar-note">Offline-first learning<br><span>Keyboard shortcuts ready</span></div>
+    </aside>
+    <main>
+      <header class="topbar">
+        <div><p class="eyebrow">YOUR ENGLISH WORKSPACE</p><h1 id="page-title">Welcome back</h1></div>
+        <div class="connection"><i></i> Local library</div>
+      </header>
+      <div id="status" class="status" role="status" aria-live="polite"></div>
+      <section id="home" class="view active">
+        <div class="hero">
+          <div><p class="eyebrow">A LITTLE PRACTICE, EVERY DAY</p><h2>Make every word<br>count.</h2><p>Read, collect new vocabulary, and strengthen what you already know.</p><button class="primary" data-go="review">Start today's review <span>→</span></button></div>
+          <div class="hero-art" aria-hidden="true"><div class="book book-back"></div><div class="book book-front"><span>WORDS<br>OPEN<br>WORLDS</span><i></i></div><div class="spark">✳</div></div>
+        </div>
+        <div class="section-heading"><div><p class="eyebrow">YOUR PROGRESS</p><h2>Learning snapshot</h2></div><button class="text-button" data-go="statistics">Full statistics →</button></div>
+        <div id="home-stats" class="stats-grid"></div>
+        <div class="quick-grid">
+          <button class="quick-card" data-go="reader"><span class="quick-icon">▤</span><strong>Read & collect</strong><small>Find useful words in a book or article.</small><span class="card-arrow">↗</span></button>
+          <button class="quick-card" data-go="dictionary"><span class="quick-icon lavender">⌕</span><strong>Look up a word</strong><small>Explore your dictionary and examples.</small><span class="card-arrow">↗</span></button>
+          <button class="quick-card" data-go="review"><span class="quick-icon gold">↻</span><strong>Build your recall</strong><small>Practice the words that are due today.</small><span class="card-arrow">↗</span></button>
+        </div>
+      </section>
+      <section id="reader" class="view">
+        <div class="panel"><div class="section-heading"><div><p class="eyebrow">READING WORKFLOW</p><h2>Collect vocabulary</h2></div></div>
+          <p class="muted">Choose a PDF, text, or Markdown file. Candidate extraction is local; glossary generation happens only after you select words.</p>
+          <div class="file-row"><input id="document-path" type="text" placeholder="Choose a document…" readonly><button id="choose-document" class="secondary">Browse files</button><button id="extract-document" class="primary">Find words</button></div>
+          <div class="options-row"><label>From page <input id="page-from" type="number" min="1" placeholder="—"></label><label>To page <input id="page-to" type="number" min="1" placeholder="—"></label><label>Word limit <input id="word-limit" type="number" min="1" placeholder="All"></label></div>
+          <div id="candidate-panel" class="candidate-panel hidden"><div class="candidate-head"><div><p class="eyebrow">NEW VOCABULARY</p><h3 id="candidate-title">Candidates</h3></div><div class="candidate-actions"><button id="select-all" class="text-button">Select all</button><label class="check-label"><input id="mark-remaining" type="checkbox"> Mark unselected as known</label><label class="check-label"><input id="make-glossary" type="checkbox" checked> Generate glossary</label><label class="check-label"><input id="save-glossary" type="checkbox"> Save Markdown</label></div></div><div id="candidate-list" class="candidate-list" tabindex="0" aria-label="Vocabulary candidates"></div><div class="candidate-footer"><span id="candidate-count">0 selected</span><span class="shortcut-hint">j/k or ↑/↓ move · Space select · a all · Enter confirm · Esc cancel</span><button id="confirm-selection" class="primary">Add selected words →</button></div></div>
+        </div>
+        <div id="triage-result" class="panel hidden"></div>
+      </section>
+      <section id="dictionary" class="view">
+        <div class="panel narrow"><p class="eyebrow">YOUR WORD BOOK</p><h2>Dictionary</h2><p class="muted">Definitions are cached locally after lookup. You can reopen saved words offline.</p><form id="lookup-form" class="search-row"><input id="lookup-word" type="search" placeholder="Type an English word…" autocomplete="off" required><button class="primary" type="submit">Look up <span>⌕</span></button></form><div id="dictionary-result" class="dictionary-result"></div></div>
+      </section>
+      <section id="review" class="view">
+        <div class="review-wrap"><div class="section-heading"><div><p class="eyebrow">ACTIVE RECALL</p><h2>Review your words</h2></div><span id="review-progress" class="progress-label"></span></div><div id="review-card" class="review-card"><div class="empty-state"><span>↻</span><h3>Ready when you are</h3><p>Your due cards are waiting. Try to recall the meaning before revealing it.</p><button id="load-review" class="primary">Load due cards →</button></div></div></div>
+      </section>
+      <section id="statistics" class="view">
+        <div class="section-heading"><div><p class="eyebrow">CONSISTENCY BUILDS FLUENCY</p><h2>Your statistics</h2></div><button id="refresh-stats" class="secondary">Refresh</button></div><div id="full-stats" class="stats-grid"></div><div class="panel"><p class="eyebrow">COMING UP</p><h3>Upcoming reviews</h3><div id="upcoming-list" class="upcoming-list"></div></div>
+      </section>
+      <footer>Built for thoughtful, steady learning <span>·</span> Your data stays on this device</footer>
+    </main>
+  </body>
+</html>

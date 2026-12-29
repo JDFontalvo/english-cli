@@ -15,9 +15,13 @@ from llm_helper import ask_llm
 try:
     sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src")))
     from english_cli.paths import cache_dir
+    from english_cli.filtering import find_candidates
     from english_cli.pdf_adapter import extract_text as extract_pdf_text
+    from english_cli.storage import Database
     CACHE_DIR = str(cache_dir())
 except ImportError:
+    find_candidates = None
+    Database = None
     extract_pdf_text = None
     CACHE_DIR = os.path.expanduser("~/.cache/dict")
 
@@ -50,6 +54,8 @@ STOPWORDS = {
 }
 
 def load_json(path):
+    if Database is not None and os.path.basename(path) == "dict_cache.json":
+        return Database(legacy_cache=CACHE_DIR).get_all_words()
     if os.path.exists(path):
         try:
             with open(path, "r", encoding="utf-8") as f:
@@ -59,12 +65,17 @@ def load_json(path):
     return {}
 
 def load_known():
+    if Database is not None:
+        return Database(legacy_cache=CACHE_DIR).known_words()
     if not os.path.exists(KNOWN_FILE):
         return set()
     with open(KNOWN_FILE, "r", encoding="utf-8") as f:
         return {line.strip().lower() for line in f if line.strip()}
 
 def save_known(word):
+    if Database is not None:
+        Database(legacy_cache=CACHE_DIR).mark_known({word})
+        return
     os.makedirs(CACHE_DIR, exist_ok=True)
     with open(KNOWN_FILE, "a", encoding="utf-8") as f:
         f.write(word.lower().strip() + "\n")
@@ -101,6 +112,15 @@ def extract_text(filepath, start_page=None, end_page=None):
             return f.read()
 
 def find_candidate_words(text, limit=None, min_len=3):
+    if Database is not None and find_candidates is not None:
+        store = Database(legacy_cache=CACHE_DIR)
+        return find_candidates(
+            text,
+            dict_words=store.word_keys(),
+            known_words=store.known_words(),
+            limit=limit,
+            min_len=min_len,
+        )
     dict_cache = set(load_json(DICT_CACHE).keys())
     known = load_known()
 

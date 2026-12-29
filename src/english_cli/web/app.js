@@ -1,0 +1,519 @@
+"use strict";
+
+const state = {
+  backend: null,
+  activeView: "home",
+  document: null,
+  candidates: [],
+  candidateIndex: 0,
+  cards: [],
+  cardIndex: 0,
+  revealed: false,
+  reviewProcessing: false,
+};
+
+const titles = {
+  home: "Welcome back",
+  reader: "Read & collect",
+  dictionary: "Dictionary",
+  review: "Review your words",
+  statistics: "Your statistics",
+};
+
+function element(id) {
+  return document.getElementById(id);
+}
+
+function speakWord(word) {
+  if (!("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window)) {
+    showStatus("Speech is not available in this system.", true);
+    return;
+  }
+  window.speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(word);
+  utterance.lang = "en-US";
+  utterance.onerror = () => showStatus("The system could not play this pronunciation.", true);
+  window.speechSynthesis.speak(utterance);
+}
+
+function showStatus(message, isError = false) {
+  const status = element("status");
+  status.textContent = message;
+  status.classList.add("visible");
+  status.classList.toggle("error", isError);
+  window.clearTimeout(showStatus.timer);
+  showStatus.timer = window.setTimeout(() => status.classList.remove("visible"), 6000);
+}
+
+function showView(name) {
+  state.activeView = name;
+  document.querySelectorAll(".view").forEach((view) => {
+    view.classList.toggle("active", view.id === name);
+  });
+  document.querySelectorAll(".nav-item").forEach((button) => {
+    button.classList.toggle("active", button.dataset.view === name);
+  });
+  element("page-title").textContent = titles[name] || titles.home;
+  if (name === "statistics") state.backend.loadStats();
+  if (name === "review" && state.cards.length === 0) state.backend.loadDueCards();
+}
+
+function createStat(label, value, note) {
+  const card = document.createElement("div");
+  card.className = "stat-card";
+  const caption = document.createElement("span");
+  caption.textContent = label;
+  const count = document.createElement("strong");
+  count.textContent = String(value);
+  const detail = document.createElement("small");
+  detail.textContent = note;
+  card.append(caption, count, detail);
+  return card;
+}
+
+function renderStats(stats) {
+  const statsConfig = [
+    ["Words collected", stats.total_words, "In your local dictionary"],
+    ["Due today", stats.due_today, "Ready for active recall"],
+    ["Learning", stats.learning, "Intervals under 7 days"],
+    ["Mastered", stats.mastered, "Intervals of 7 days or more"],
+  ];
+  ["home-stats", "full-stats"].forEach((id) => {
+    const container = element(id);
+    container.replaceChildren(...statsConfig.map((item) => createStat(...item)));
+  });
+  const upcoming = element("upcoming-list");
+  const rows = Object.entries(stats.upcoming || {});
+  if (rows.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = "No upcoming reviews yet.";
+    upcoming.replaceChildren(empty);
+    return;
+  }
+  upcoming.replaceChildren(...rows.map(([day, count]) => {
+    const row = document.createElement("div");
+    row.className = "upcoming-row";
+    const date = document.createElement("span");
+    date.textContent = day;
+    const total = document.createElement("strong");
+    total.textContent = `${count} word${count === 1 ? "" : "s"}`;
+    row.append(date, total);
+    return row;
+  }));
+}
+
+function renderWord(entry) {
+  const result = element("dictionary-result");
+  result.replaceChildren();
+  const heading = document.createElement("div");
+  heading.className = "word-title";
+  const word = document.createElement("h3");
+  word.textContent = entry.word;
+  const label = document.createElement("span");
+  label.textContent = "English";
+  const speak = document.createElement("button");
+  speak.className = "secondary";
+  speak.textContent = "Speak";
+  speak.addEventListener("click", () => speakWord(entry.word));
+  heading.append(word, label, speak);
+  const definitions = document.createElement("ol");
+  definitions.className = "definition-list";
+  (entry.definitions || []).forEach((item) => {
+    const line = document.createElement("li");
+    if (item.pos) {
+      const pos = document.createElement("span");
+      pos.className = "pos";
+      pos.textContent = `[${item.pos}]`;
+      line.append(pos);
+    }
+    line.append(document.createTextNode(item.definition));
+    definitions.append(line);
+  });
+  result.append(heading, definitions);
+  if (entry.examples) {
+    const examples = document.createElement("div");
+    examples.className = "example-box";
+    examples.textContent = entry.examples;
+    result.append(examples);
+  } else {
+    const generate = document.createElement("button");
+    generate.className = "text-button";
+    generate.textContent = "Generate English examples";
+    generate.addEventListener("click", () => {
+      showStatus("Generating English examples…");
+      state.backend.lookupWord(JSON.stringify({ word: entry.word, include_examples: true }));
+    });
+    result.append(generate);
+  }
+}
+
+function renderCandidates(payload) {
+  state.document = payload;
+  state.candidates = payload.candidates || [];
+  state.candidateIndex = 0;
+  element("candidate-title").textContent = `${payload.label} · ${state.candidates.length} candidates`;
+  const list = element("candidate-list");
+  list.replaceChildren();
+  state.candidates.forEach((candidate, index) => {
+    const label = document.createElement("label");
+    label.className = "candidate-option";
+    label.dataset.index = String(index);
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.value = candidate.word;
+    const word = document.createElement("span");
+    word.textContent = candidate.word;
+    const count = document.createElement("small");
+    count.textContent = `${candidate.count}×`;
+    label.append(checkbox, word, count);
+    list.append(label);
+  });
+  element("candidate-panel").classList.remove("hidden");
+  element("triage-result").classList.add("hidden");
+  updateSelectionCount();
+  list.focus();
+}
+
+function updateSelectionCount() {
+  const count = element("candidate-list").querySelectorAll("input:checked").length;
+  element("candidate-count").textContent = `${count} selected`;
+  document.querySelectorAll(".candidate-option").forEach((option, index) => {
+    option.classList.toggle("focused", index === state.candidateIndex);
+  });
+}
+
+function moveCandidate(delta) {
+  if (!state.candidates.length) return;
+  state.candidateIndex = Math.max(0, Math.min(state.candidates.length - 1, state.candidateIndex + delta));
+  const row = element("candidate-list").children[state.candidateIndex];
+  row.scrollIntoView({ block: "nearest" });
+  updateSelectionCount();
+}
+
+function toggleCandidate(index) {
+  const row = element("candidate-list").children[index];
+  if (!row) return;
+  const checkbox = row.querySelector("input");
+  checkbox.checked = !checkbox.checked;
+  state.candidateIndex = index;
+  updateSelectionCount();
+}
+
+function showReviewCard() {
+  const card = state.cards[state.cardIndex];
+  const container = element("review-card");
+  if (!card) {
+    element("review-progress").textContent = "";
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    const icon = document.createElement("span");
+    icon.textContent = "✓";
+    const heading = document.createElement("h3");
+    heading.textContent = "All caught up";
+    const text = document.createElement("p");
+    text.textContent = "No cards are due right now. Come back when it is time for your next review.";
+    const button = document.createElement("button");
+    button.className = "secondary";
+    button.textContent = "Refresh due cards";
+    button.addEventListener("click", () => state.backend.loadDueCards());
+    empty.append(icon, heading, text, button);
+    container.replaceChildren(empty);
+    return;
+  }
+  state.revealed = false;
+  state.reviewProcessing = false;
+  element("review-progress").textContent = `Card ${state.cardIndex + 1} of ${state.cards.length}`;
+  const content = document.createElement("div");
+  const word = document.createElement("div");
+  word.className = "review-word";
+  word.textContent = card.word;
+  const speak = document.createElement("button");
+  speak.className = "secondary";
+  speak.textContent = "Speak";
+  speak.addEventListener("click", () => speakWord(card.word));
+  const label = document.createElement("label");
+  label.className = "recall-label";
+  label.htmlFor = "recall-answer";
+  label.textContent = "Try to recall its meaning before revealing";
+  const recall = document.createElement("textarea");
+  recall.id = "recall-answer";
+  recall.className = "recall-input";
+  recall.placeholder = "Write a short meaning (optional)…";
+  const controls = document.createElement("div");
+  controls.className = "review-controls";
+  const reveal = document.createElement("button");
+  reveal.id = "reveal-meaning";
+  reveal.className = "primary";
+  reveal.textContent = "Reveal meaning";
+  reveal.addEventListener("click", () => {
+    const guess = recall.value.trim();
+    if (!guess) {
+      revealReview(card);
+      return;
+    }
+    reveal.disabled = true;
+    reveal.textContent = "Checking recall…";
+    showStatus("Checking your recall…");
+    state.backend.evaluateRecall(JSON.stringify({ word: card.word, guess }));
+  });
+  controls.append(reveal);
+  content.append(word, speak, label, recall, controls);
+  container.replaceChildren(content);
+}
+
+function revealReview(card, feedback = null) {
+  if (state.revealed) return;
+  state.revealed = true;
+  const container = element("review-card");
+  container.querySelector(".recall-label")?.remove();
+  container.querySelector(".recall-input")?.remove();
+  container.querySelector(".review-controls")?.remove();
+  const definitions = document.createElement("div");
+  definitions.className = "review-definitions";
+  const title = document.createElement("p");
+  title.textContent = "Definitions";
+  definitions.append(title);
+  (card.definitions || []).forEach((item) => {
+    const line = document.createElement("p");
+    line.textContent = `${item.pos ? `[${item.pos}] ` : ""}${item.definition}`;
+    definitions.append(line);
+  });
+  if (card.examples) {
+    const examples = document.createElement("p");
+    examples.textContent = `Examples: ${card.examples}`;
+    definitions.append(examples);
+  }
+  if (feedback) {
+    const coach = document.createElement("div");
+    coach.className = "example-box";
+    coach.textContent = `Coach: ${feedback}`;
+    container.append(coach);
+  }
+  const ratingTitle = document.createElement("p");
+  ratingTitle.className = "recall-label";
+  ratingTitle.textContent = "How well did you remember? Choose 1–4";
+  const ratings = document.createElement("div");
+  ratings.className = "rating-row";
+  [
+    ["1", "Again"],
+    ["2", "Hard"],
+    ["3", "Good"],
+    ["4", "Easy"],
+  ].forEach(([value, name]) => {
+    const button = document.createElement("button");
+    button.className = `secondary rating-${value}`;
+    button.textContent = `${value} · ${name}`;
+    button.addEventListener("click", () => rateCard(Number(value)));
+    ratings.append(button);
+  });
+  ratings.firstElementChild.focus();
+  container.append(definitions, ratingTitle, ratings);
+}
+
+function rateCard(rating) {
+  const card = state.cards[state.cardIndex];
+  if (!card || !state.revealed || state.reviewProcessing) return;
+  state.reviewProcessing = true;
+  state.backend.submitReview(JSON.stringify({ word: card.word, rating }));
+}
+
+function renderTriage(result) {
+  const panel = element("triage-result");
+  panel.replaceChildren();
+  const heading = document.createElement("h3");
+  heading.textContent = "Selection processed";
+  const added = document.createElement("p");
+  added.textContent = `Added ${result.added_words.length} word${result.added_words.length === 1 ? "" : "s"} to your dictionary.`;
+  panel.append(heading, added);
+  if (result.glossary) {
+    const glossary = document.createElement("pre");
+    glossary.className = "example-box";
+    glossary.textContent = result.glossary;
+    panel.append(glossary);
+  }
+  if (result.failures && result.failures.length) {
+    const failed = document.createElement("p");
+    failed.className = "muted";
+    failed.textContent = result.failures.map((item) => `${item.word}: ${item.error}`).join(" · ");
+    panel.append(failed);
+  }
+  panel.classList.remove("hidden");
+  element("candidate-panel").classList.add("hidden");
+  showStatus("Vocabulary selection saved.");
+}
+
+function onBackendEvent(name, payloadText) {
+  let payload;
+  try {
+    payload = JSON.parse(payloadText);
+  } catch (error) {
+    showStatus(`Invalid response from the app backend: ${error.message}`, true);
+    return;
+  }
+  if (name.endsWith(".error")) {
+    if (name === "review.error") state.reviewProcessing = false;
+    if (name === "recall.error") {
+      const reveal = element("reveal-meaning");
+      if (reveal) {
+        reveal.disabled = false;
+        reveal.textContent = "Reveal meaning";
+      }
+    }
+    showStatus(payload.message || "The operation failed.", true);
+    return;
+  }
+  if (name === "lookup") {
+    renderWord(payload);
+    showStatus(`Loaded ${payload.word}.`);
+  } else if (name === "document") {
+    renderCandidates(payload);
+    showStatus(`Found ${payload.candidates.length} candidate words.`);
+  } else if (name === "triage") {
+    renderTriage(payload);
+    if (payload.failures.length) showStatus(`${payload.failures.length} word(s) could not be looked up.`, true);
+  } else if (name === "due") {
+    state.cards = payload;
+    state.cardIndex = 0;
+    showReviewCard();
+    showStatus(`${payload.length} card(s) due for review.`);
+  } else if (name === "recall") {
+    revealReview(state.cards[state.cardIndex], payload.feedback);
+    if (!payload.feedback) showStatus("AI feedback is unavailable; showing the saved definition.");
+  } else if (name === "review") {
+    state.reviewProcessing = false;
+    state.cardIndex += 1;
+    showReviewCard();
+    state.backend.loadStats();
+  } else if (name === "stats") {
+    renderStats(payload);
+  }
+}
+
+function bindInterface() {
+  document.querySelectorAll("[data-view]").forEach((button) => {
+    button.addEventListener("click", () => showView(button.dataset.view));
+  });
+  document.querySelectorAll("[data-go]").forEach((button) => {
+    button.addEventListener("click", () => showView(button.dataset.go));
+  });
+  element("choose-document").addEventListener("click", () => {
+    state.backend.chooseDocument((path) => {
+      if (path) element("document-path").value = path;
+    });
+  });
+  element("extract-document").addEventListener("click", () => {
+    const path = element("document-path").value.trim();
+    if (!path) {
+      showStatus("Choose a document first.", true);
+      return;
+    }
+    showStatus("Extracting candidates locally…");
+    const integerOption = (id) => element(id).value ? Number(element(id).value) : null;
+    state.backend.extractDocument(JSON.stringify({
+      path,
+      page_from: integerOption("page-from"),
+      page_to: integerOption("page-to"),
+      limit: integerOption("word-limit"),
+    }));
+  });
+  element("select-all").addEventListener("click", () => {
+    const checks = [...element("candidate-list").querySelectorAll("input")];
+    const newState = !checks.every((checkbox) => checkbox.checked);
+    checks.forEach((checkbox) => { checkbox.checked = newState; });
+    updateSelectionCount();
+  });
+  element("candidate-list").addEventListener("change", updateSelectionCount);
+  element("candidate-list").addEventListener("click", (event) => {
+    const row = event.target.closest(".candidate-option");
+    if (row) {
+      state.candidateIndex = Number(row.dataset.index);
+      updateSelectionCount();
+    }
+  });
+  element("confirm-selection").addEventListener("click", () => {
+    if (!state.document) return;
+    const selected = [...element("candidate-list").querySelectorAll("input:checked")].map((check) => check.value);
+    showStatus("Saving selected words and preparing the glossary…");
+    state.backend.completeTriage(JSON.stringify({
+      document_id: state.document.document_id,
+      selected_words: selected,
+      mark_remaining_known: element("mark-remaining").checked,
+      generate_glossary: element("make-glossary").checked,
+      save_glossary_file: element("save-glossary").checked,
+    }));
+  });
+  element("lookup-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const word = element("lookup-word").value.trim();
+    if (word) {
+      showStatus(`Looking up ${word}…`);
+      state.backend.lookupWord(JSON.stringify({ word }));
+    }
+  });
+  element("load-review").addEventListener("click", () => {
+    showStatus("Loading due cards…");
+    state.backend.loadDueCards();
+  });
+  element("refresh-stats").addEventListener("click", () => state.backend.loadStats());
+  document.addEventListener("keydown", (event) => {
+    const target = event.target;
+    const candidateOption = state.activeView === "reader"
+      && target instanceof Element
+      && target.closest(".candidate-option");
+    const editing = target instanceof HTMLInputElement
+      || target instanceof HTMLTextAreaElement
+      || target.isContentEditable;
+    if (editing && !candidateOption) {
+      if (event.key === "Escape" && state.activeView === "reader") {
+        element("candidate-list").focus();
+      }
+      return;
+    }
+    if (state.activeView === "reader" && !element("candidate-panel").classList.contains("hidden")) {
+      if (event.key === "ArrowDown" || event.key.toLowerCase() === "j") {
+        event.preventDefault();
+        moveCandidate(1);
+      } else if (event.key === "ArrowUp" || event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        moveCandidate(-1);
+      } else if (event.key === "PageDown") {
+        event.preventDefault();
+        moveCandidate(10);
+      } else if (event.key === "PageUp") {
+        event.preventDefault();
+        moveCandidate(-10);
+      } else if (event.key === " ") {
+        event.preventDefault();
+        toggleCandidate(state.candidateIndex);
+      } else if (event.key.toLowerCase() === "a") {
+        event.preventDefault();
+        element("select-all").click();
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        element("confirm-selection").click();
+      } else if (event.key === "Escape" || event.key.toLowerCase() === "q") {
+        event.preventDefault();
+        element("candidate-panel").classList.add("hidden");
+        showStatus("Selection cancelled.");
+      }
+    } else if (state.activeView === "review" && state.cards[state.cardIndex]) {
+      if (event.key === "Enter" && !state.revealed) {
+        event.preventDefault();
+        revealReview(state.cards[state.cardIndex]);
+      } else if (state.revealed && ["1", "2", "3", "4"].includes(event.key)) {
+        event.preventDefault();
+        rateCard(Number(event.key));
+      } else if (event.key === "Escape" || event.key.toLowerCase() === "q") {
+        showView("home");
+      }
+    }
+  });
+}
+
+new QWebChannel(qt.webChannelTransport, (channel) => {
+  state.backend = channel.objects.backend;
+  state.backend.event.connect(onBackendEvent);
+  bindInterface();
+  state.backend.loadStats();
+});

@@ -32,6 +32,9 @@ def english_cli_home() -> Path:
     override = os.environ.get("ENGLISH_CLI_DATA_DIR") or os.environ.get("ENGLISH_CLI_HOME")
     if override:
         return Path(override).expanduser().resolve()
+    xdg_data_home = os.environ.get("XDG_DATA_HOME")
+    if xdg_data_home:
+        return Path(xdg_data_home).expanduser() / "english-cli"
     return Path.home() / ".local" / "share" / "english-cli"
 
 
