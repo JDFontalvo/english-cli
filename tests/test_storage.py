@@ -140,3 +140,21 @@ def test_again_rating_is_due_on_its_scheduled_day(tmp_path):
     assert database.get_stats(today="2026-01-10")["learning"] == 1
     assert database.due_words(today="2026-01-10") == []
     assert database.due_words(today="2026-01-11") == ["cedar"]
+
+
+def test_word_contexts_are_stored_and_returned_with_the_word(tmp_path):
+    database = Database(tmp_path / "english.sqlite3", tmp_path / "no-cache")
+
+    context = database.save_context(
+        "arduous",
+        "#a91f4c",
+        "Mentally exhausting",
+        "It was an arduous workweek.",
+        "After an arduous week",
+        "/tmp/book.txt",
+        "Page 2",
+    )
+
+    assert context["source"]["context_hash"] == "#a91f4c"
+    entry = database.get_word("arduous")
+    assert entry["contexts"]["#a91f4c"]["definition"] == "Mentally exhausting"

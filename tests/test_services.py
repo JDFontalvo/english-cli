@@ -95,3 +95,51 @@ def test_recall_feedback_is_optional_and_does_not_change_schedule(tmp_path, monk
 
     assert feedback == "Close: it is a color."
     assert database.get_srs_state("amber") is None
+
+
+def test_context_lookup_and_review_queue(tmp_path, monkeypatch):
+    database = Database(tmp_path / "english.sqlite3", tmp_path / "no-cache")
+    monkeypatch.setattr(
+        services,
+        "ask_llm",
+        lambda *args, **kwargs: "Definition: A difficult task.\nExample: The climb was arduous.",
+    )
+
+    context = services.lookup_context(
+        "arduous",
+        "It was an arduous climb.",
+        "/tmp/book.txt",
+        "Paragraph 1",
+        database,
+    )
+
+    assert context["word"] == "arduous"
+    assert context["definition"] == "A difficult task."
+    assert context["source"]["context_hash"].startswith("#")
+    assert database.get_word("arduous")["contexts"]
+
+    queued = services.queue_review_word("arduous", database)
+    assert queued == {"word": "arduous", "queued": True}
+    assert database.get_srs_state("arduous")["interval"] == 0
+
+    denied = services.deny_review_word("arduous", database)
+    assert denied == {"word": "arduous", "removed": True}
+    assert database.get_srs_state("arduous") is None
+
+
+def test_interactive_export_is_structured_by_paragraph(tmp_path):
+    database = Database(tmp_path / "english.sqlite3", tmp_path / "no-cache")
+    database.save_word("amber", [{"definition": "A golden-brown color"}])
+
+    export = services.export_interactive_markdown(
+        "/tmp/quiet.md",
+        "quiet.md",
+        [{"number": 1, "text": "Amber light filled the room."}],
+        ["A1", "A2", "B1", "B2", "C1", "C1+"],
+        database,
+    )
+
+    assert "## Paragraph 1" in export["markdown"]
+    assert "### Basic Meanings (Paragraph 1)" in export["markdown"]
+    assert "<span style=\"background:" in export["markdown"]
+    assert "**amber** `B1`" in export["markdown"]

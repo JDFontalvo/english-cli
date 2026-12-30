@@ -10,6 +10,9 @@ const state = {
   cardIndex: 0,
   revealed: false,
   reviewProcessing: false,
+  interactiveDocument: null,
+  pendingQueueWord: null,
+  queueTimer: null,
 };
 
 const titles = {
@@ -183,6 +186,82 @@ function renderWord(entry) {
       state.backend.lookupWord(JSON.stringify({ word: entry.word, include_examples: true }));
     });
     result.append(generate);
+  }
+}
+
+function selectedBands() {
+  return [...document.querySelectorAll("#cefr-bands input:checked")].map((input) => input.value);
+}
+
+function renderInteractiveDocument(payload) {
+  state.interactiveDocument = payload;
+  const container = element("interactive-document");
+  container.replaceChildren();
+  container.classList.remove("hidden");
+  const bands = selectedBands();
+  (payload.paragraphs || []).forEach((paragraph) => {
+    const block = document.createElement("div");
+    block.className = "reading-paragraph";
+    block.dataset.paragraph = String(paragraph.number);
+    const parts = paragraph.text.split(/(\b[A-Za-z][A-Za-z'-]{2,}\b)/g);
+    parts.forEach((part) => {
+      const details = payload.highlighted[part.toLowerCase()];
+      if (!details || !bands.includes(details.cefr)) {
+        block.append(document.createTextNode(part));
+        return;
+      }
+      const mark = document.createElement("mark");
+      mark.className = "cefr-word";
+      mark.dataset.word = details.word;
+      mark.dataset.cefr = details.cefr;
+      mark.style.setProperty("--cefr-color", payload.palette[details.cefr]);
+      mark.textContent = part;
+      mark.tabIndex = 0;
+      mark.setAttribute("aria-label", `${details.word}, CEFR ${details.cefr}`);
+      mark.addEventListener("mouseenter", (event) => showWordPopover(event.currentTarget, details));
+      mark.addEventListener("focus", (event) => showWordPopover(event.currentTarget, details));
+      mark.addEventListener("click", (event) => {
+        event.stopPropagation();
+        showWordPopover(event.currentTarget, details, true);
+      });
+      block.append(mark);
+    });
+    container.append(block);
+  });
+}
+
+function showWordPopover(target, details, lookupInContext = false) {
+  const popover = element("word-popover");
+  popover.replaceChildren();
+  popover.classList.remove("hidden");
+  popover.style.left = `${Math.min(window.innerWidth - 330, Math.max(12, target.getBoundingClientRect().left))}px`;
+  popover.style.top = `${target.getBoundingClientRect().bottom + 8}px`;
+  const title = document.createElement("strong");
+  title.textContent = `${details.word} · ${details.cefr}`;
+  const meaning = document.createElement("p");
+  meaning.textContent = details.basic_definition || "Baseline meaning not cached.";
+  popover.append(title, meaning);
+  if (lookupInContext) {
+    const paragraph = target.closest(".reading-paragraph");
+    const sentence = paragraph?.textContent || "";
+    const button = document.createElement("button");
+    button.className = "secondary";
+    button.textContent = "Looking in context…";
+    button.disabled = true;
+    popover.append(button);
+    showStatus(`Looking up ${details.word} in context…`);
+    state.backend.lookupContext(JSON.stringify({
+      word: details.word,
+      sentence,
+      source_path: state.interactiveDocument.source_path,
+      source_reference: `Paragraph ${paragraph?.dataset.paragraph || 1}`,
+    }));
+  } else {
+    const button = document.createElement("button");
+    button.className = "text-button";
+    button.textContent = "Ask in context";
+    button.addEventListener("click", () => showWordPopover(target, details, true));
+    popover.append(button);
   }
 }
 
@@ -404,6 +483,50 @@ function onBackendEvent(name, payloadText) {
   if (name === "lookup") {
     renderWord(payload);
     showStatus(`Loaded ${payload.word}.`);
+  } else if (name === "interactive-document") {
+    renderInteractiveDocument(payload);
+    showStatus(`Opened ${payload.label} in the interactive reader.`);
+  } else if (name === "context") {
+    const popover = element("word-popover");
+    popover.replaceChildren();
+    const title = document.createElement("strong");
+    title.textContent = payload.source?.context_hash || "Context saved";
+    const definition = document.createElement("p");
+    definition.textContent = payload.definition;
+    popover.append(title, definition);
+    if (payload.example) {
+      const example = document.createElement("p");
+      example.className = "muted";
+      example.textContent = payload.example;
+      popover.append(example);
+    }
+    const cancel = document.createElement("button");
+    cancel.className = "text-button";
+    cancel.textContent = "Cancel recall";
+    cancel.addEventListener("click", () => {
+      popover.classList.add("hidden");
+      state.pendingQueueWord = state.pendingQueueWord || payload.word;
+      if (state.queueTimer) window.clearTimeout(state.queueTimer);
+      state.backend.denyReviewWord(JSON.stringify({ word: payload.word }));
+      const notice = element("queue-denial");
+      element("queue-denial-word").textContent = `${payload.word} was not added to Active Recall.`;
+      notice.classList.remove("hidden");
+      window.setTimeout(() => notice.classList.add("hidden"), 6000);
+    });
+    popover.append(cancel);
+    state.pendingQueueWord = payload.word;
+    if (state.queueTimer) window.clearTimeout(state.queueTimer);
+    state.queueTimer = window.setTimeout(() => {
+      state.backend.queueReviewWord(JSON.stringify({ word: payload.word }));
+      state.pendingQueueWord = null;
+    }, 3000);
+  } else if (name === "queue") {
+    // Queueing is silent; it is deliberately not announced as a success toast.
+  } else if (name === "deny") {
+    showStatus(`${payload.word} was denied and not kept for recall.`);
+  } else if (name === "interactive-export") {
+    const path = state.backend.saveExport(JSON.stringify(payload));
+    if (path) showStatus(`Annotated Markdown saved to ${path}.`);
   } else if (name === "document") {
     renderCandidates(payload);
     showStatus(`Found ${payload.candidates.length} candidate words.`);
@@ -465,6 +588,42 @@ function bindInterface() {
       page_to: integerOption("page-to"),
       limit: integerOption("word-limit"),
     }));
+  });
+  element("open-interactive-reader").addEventListener("click", () => {
+    const path = element("document-path").value.trim();
+    if (!path) {
+      showStatus("Choose a document first.", true);
+      return;
+    }
+    showStatus("Opening the interactive reader…");
+    const integerOption = (id) => element(id).value ? Number(element(id).value) : null;
+    state.backend.loadInteractiveDocument(JSON.stringify({
+      path,
+      page_from: integerOption("page-from"),
+      page_to: integerOption("page-to"),
+    }));
+  });
+  document.querySelectorAll("#cefr-bands input").forEach((input) => {
+    input.addEventListener("change", () => {
+      if (state.interactiveDocument) renderInteractiveDocument(state.interactiveDocument);
+    });
+  });
+  element("export-reading").addEventListener("click", () => {
+    if (!state.interactiveDocument) {
+      showStatus("Open the interactive reader before exporting.", true);
+      return;
+    }
+    state.backend.exportInteractiveMarkdown(JSON.stringify({
+      source_path: state.interactiveDocument.source_path,
+      label: state.interactiveDocument.label,
+      paragraphs: state.interactiveDocument.paragraphs,
+      bands: selectedBands(),
+    }));
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest("#word-popover") && !event.target.closest(".cefr-word")) {
+      element("word-popover").classList.add("hidden");
+    }
   });
   element("select-all").addEventListener("click", () => {
     const checks = [...element("candidate-list").querySelectorAll("input")];

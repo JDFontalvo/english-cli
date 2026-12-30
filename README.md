@@ -38,6 +38,12 @@ Install and launch the desktop app:
 The desktop app has Home, Read & collect, Dictionary, Review, Statistics, and AI
 settings views.
 Its HTML/CSS/JavaScript frontend communicates with Python through Qt WebChannel.
+The Read & collect view also provides an interactive document reader: known words
+and mastered SM-2 cards remain plain, unknown words receive a deterministic CEFR
+band highlight, hovering shows a baseline meaning, and clicking asks FreeLLMAPI for
+the passage-specific sense. Context queries are stored under `contexts[context_hash]`
+in the shared dictionary record and can be exported as a paragraph-by-paragraph
+Markdown artifact with source provenance.
 The reader keeps `j` / `k` or arrow navigation, `Space`, `a`, `Enter`, `q` / `Esc`,
 and Page Up / Page Down. Review keeps the `1`-`4` ratings. The `desktop` extra
 installs PySide6, including Qt WebEngine and WebChannel, plus `keyring` for secure

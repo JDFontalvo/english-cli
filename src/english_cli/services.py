@@ -18,6 +18,11 @@ from .paths import glossary_dir
 from .pdf_adapter import extract_text
 from .sm2 import due_date, update_sm2
 from .storage import Database, default_database
+from .reading import (
+    build_interactive_document,
+    context_hash,
+    export_markdown,
+)
 
 
 def _parse_definitions(raw_definitions: list[str]) -> list[dict[str, str]]:
@@ -314,3 +319,130 @@ def test_ai_connection(
             "The API did not return a response. Check the endpoint, model, key, and network."
         )
     return {"message": "Connection succeeded", "response": response}
+
+
+def load_interactive_document(
+    file_path: str,
+    page_from: int | None = None,
+    page_to: int | None = None,
+    database: Database | None = None,
+) -> dict[str, Any]:
+    return build_interactive_document(
+        file_path,
+        page_from,
+        page_to,
+        database or default_database(),
+    )
+
+
+def lookup_context(
+    word: str,
+    sentence: str,
+    source_path: str,
+    source_reference: str = "",
+    database: Database | None = None,
+) -> dict[str, Any]:
+    normalized = word.strip().lower()
+    context_sentence = sentence.strip()
+    if not normalized:
+        raise ValueError("Word must not be empty")
+    if not context_sentence:
+        raise ValueError("A surrounding sentence or paragraph is required")
+    store = database or default_database()
+    hash_value = context_hash(source_path, source_reference, context_sentence)
+    entry = store.get_word(normalized)
+    reference = ""
+    if entry and entry.get("definitions"):
+        reference = "; ".join(
+            item["definition"] for item in entry["definitions"][:3]
+        )
+
+    prompt = (
+        f"Word: '{normalized}'. "
+        f"Sentence: '{context_sentence}'. "
+        f"Source: '{source_reference or source_path}'. "
+        f"Baseline meaning: '{reference or 'not cached'}'. "
+        "Explain the passage-specific sense in 1-2 concise English sentences, "
+        "then provide one natural English example sentence. "
+        "Use exactly:\nDefinition: ...\nExample: ..."
+    )
+    response = ask_llm(
+        prompt,
+        system="You are a concise English-only reading coach.",
+        timeout=30,
+        max_tokens=300,
+    )
+    definition = ""
+    example = ""
+    if response:
+        for line in response.splitlines():
+            if line.lower().startswith("definition:"):
+                definition = line.split(":", 1)[1].strip()
+            elif line.lower().startswith("example:"):
+                example = line.split(":", 1)[1].strip()
+    if not definition:
+        definition = reference or "Meaning could not be generated for this passage."
+    context = store.save_context(
+        normalized,
+        hash_value,
+        definition,
+        example,
+        context_sentence,
+        source_path,
+        source_reference,
+    )
+    context["word"] = normalized
+    return context
+
+
+def queue_review_word(
+    word: str,
+    database: Database | None = None,
+) -> dict[str, Any]:
+    store = database or default_database()
+    normalized = word.strip().lower()
+    if not normalized:
+        raise ValueError("Word must not be empty")
+    if store.get_srs_state(normalized) is None:
+        entry = store.get_word(normalized)
+        if entry is None:
+            store.save_word(normalized, [])
+        store.save_srs_state(
+            normalized,
+            {
+                "repetitions": 0,
+                "ease_factor": 2.5,
+                "interval": 0,
+                "due_date": datetime.date.today().isoformat(),
+                "last_reviewed": None,
+            },
+        )
+    return {"word": normalized, "queued": True}
+
+
+def deny_review_word(
+    word: str,
+    database: Database | None = None,
+) -> dict[str, Any]:
+    store = database or default_database()
+    normalized = word.strip().lower()
+    removed = store.remove_srs_state(normalized)
+    return {"word": normalized, "removed": removed}
+
+
+def export_interactive_markdown(
+    source_path: str,
+    label: str,
+    paragraphs: list[dict[str, Any]],
+    bands: list[str],
+    database: Database | None = None,
+) -> dict[str, str]:
+    store = database or default_database()
+    markdown = export_markdown(
+        source_path,
+        label,
+        paragraphs,
+        bands,
+        store,
+    )
+    return {"markdown": markdown}

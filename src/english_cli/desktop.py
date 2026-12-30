@@ -33,8 +33,13 @@ from .services import (
     due_cards,
     evaluate_recall,
     extract_candidates,
+    deny_review_word,
+    export_interactive_markdown,
     get_statistics,
+    load_interactive_document,
+    lookup_context,
     lookup_word,
+    queue_review_word,
     submit_review,
     test_ai_connection,
 )
@@ -160,6 +165,120 @@ class Backend(QObject):
             )
         except (json.JSONDecodeError, TypeError, ValueError) as exc:
             self._invalid_payload("document", exc)
+
+    @Slot(str)
+    def loadInteractiveDocument(self, options_json: str) -> None:
+        try:
+            options = json.loads(options_json)
+            if not isinstance(options, dict) or not isinstance(options.get("path"), str):
+                raise ValueError("Choose a document first")
+            for key in ("page_from", "page_to"):
+                value = options.get(key)
+                if value is not None and type(value) is not int:
+                    raise ValueError(f"{key.replace('_', ' ')} must be a whole number")
+            self._submit(
+                "interactive-document",
+                lambda: load_interactive_document(
+                    options["path"],
+                    page_from=options.get("page_from"),
+                    page_to=options.get("page_to"),
+                    database=self.database,
+                ),
+            )
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            self._invalid_payload("interactive-document", exc)
+
+    @Slot(str)
+    def lookupContext(self, options_json: str) -> None:
+        try:
+            options = json.loads(options_json)
+            if not isinstance(options, dict):
+                raise ValueError("Invalid context request")
+            for key in ("word", "sentence", "source_path"):
+                if not isinstance(options.get(key), str):
+                    raise ValueError(f"{key.replace('_', ' ')} must be text")
+            self._submit(
+                "context",
+                lambda: lookup_context(
+                    options["word"],
+                    options["sentence"],
+                    options["source_path"],
+                    options.get("source_reference", ""),
+                    database=self.database,
+                ),
+            )
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            self._invalid_payload("context", exc)
+
+    @Slot(str)
+    def queueReviewWord(self, options_json: str) -> None:
+        try:
+            options = json.loads(options_json)
+            if not isinstance(options, dict) or not isinstance(options.get("word"), str):
+                raise ValueError("Word must be text")
+            self._submit(
+                "queue",
+                lambda: queue_review_word(options["word"], database=self.database),
+            )
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            self._invalid_payload("queue", exc)
+
+    @Slot(str)
+    def denyReviewWord(self, options_json: str) -> None:
+        try:
+            options = json.loads(options_json)
+            if not isinstance(options, dict) or not isinstance(options.get("word"), str):
+                raise ValueError("Word must be text")
+            self._submit(
+                "deny",
+                lambda: deny_review_word(options["word"], database=self.database),
+            )
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            self._invalid_payload("deny", exc)
+
+    @Slot(str)
+    def exportInteractiveMarkdown(self, options_json: str) -> None:
+        try:
+            options = json.loads(options_json)
+            if not isinstance(options, dict):
+                raise ValueError("Invalid export request")
+            paragraphs = options.get("paragraphs")
+            bands = options.get("bands")
+            if not isinstance(paragraphs, list) or not isinstance(bands, list):
+                raise ValueError("Export needs paragraphs and CEFR bands")
+            self._submit(
+                "interactive-export",
+                lambda: export_interactive_markdown(
+                    str(options.get("source_path", "")),
+                    str(options.get("label", "Reading Export")),
+                    paragraphs,
+                    bands,
+                    database=self.database,
+                ),
+            )
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            self._invalid_payload("interactive-export", exc)
+
+    @Slot(str, result=str)
+    def saveExport(self, markdown_json: str) -> str:
+        try:
+            payload = json.loads(markdown_json)
+            markdown = payload.get("markdown") if isinstance(payload, dict) else None
+            if not isinstance(markdown, str):
+                raise ValueError("Invalid Markdown export")
+            file_path, _ = QFileDialog.getSaveFileName(
+                None,
+                "Save annotated reading",
+                "",
+                "Markdown (*.md);;Text (*.txt)",
+            )
+            if not file_path:
+                return ""
+            Path(file_path).write_text(markdown, encoding="utf-8")
+            return file_path
+        except (json.JSONDecodeError, TypeError, ValueError, OSError) as exc:
+            self._invalid_payload("export-save", exc)
+            return ""
 
     @Slot(str)
     def completeTriage(self, options_json: str) -> None:

@@ -45,6 +45,24 @@
           <p class="muted">Choose a PDF, text, or Markdown file. Candidate extraction is local; glossary generation happens only after you select words.</p>
           <div class="file-row"><input id="document-path" type="text" placeholder="Choose a document…" readonly><button id="choose-document" class="secondary">Browse files</button><button id="extract-document" class="primary">Find words</button></div>
           <div class="options-row"><label>From page <input id="page-from" type="number" min="1" placeholder="—"></label><label>To page <input id="page-to" type="number" min="1" placeholder="—"></label><label>Word limit <input id="word-limit" type="number" min="1" placeholder="All"></label></div>
+          <div class="interactive-reader-actions">
+            <button id="open-interactive-reader" class="secondary" type="button">Open interactive reader</button>
+            <div id="cefr-bands" class="cefr-bands" aria-label="CEFR bands">
+              <label><input type="checkbox" value="A1" checked> A1</label>
+              <label><input type="checkbox" value="A2" checked> A2</label>
+              <label><input type="checkbox" value="B1" checked> B1</label>
+              <label><input type="checkbox" value="B2" checked> B2</label>
+              <label><input type="checkbox" value="C1" checked> C1</label>
+              <label><input type="checkbox" value="C1+" checked> C1+</label>
+            </div>
+            <button id="export-reading" class="text-button" type="button">Export annotated Markdown</button>
+          </div>
+          <div id="interactive-document" class="interactive-document hidden" tabindex="0" aria-label="Interactive reading document"></div>
+          <div id="word-popover" class="word-popover hidden" role="dialog" aria-label="Word details"></div>
+          <div id="queue-denial" class="queue-denial hidden" role="status" aria-live="polite">
+            <span id="queue-denial-word"></span>
+            <button id="deny-queue" class="text-button" type="button">Do not add to recall</button>
+          </div>
           <div id="candidate-panel" class="candidate-panel hidden"><div class="candidate-head"><div><p class="eyebrow">NEW VOCABULARY</p><h3 id="candidate-title">Candidates</h3></div><div class="candidate-actions"><button id="select-all" class="text-button">Select all</button><label class="check-label"><input id="mark-remaining" type="checkbox"> Mark unselected as known</label><label class="check-label"><input id="make-glossary" type="checkbox" checked> Generate glossary</label><label class="check-label"><input id="save-glossary" type="checkbox"> Save Markdown</label></div></div><div id="candidate-list" class="candidate-list" tabindex="0" aria-label="Vocabulary candidates"></div><div class="candidate-footer"><span id="candidate-count">0 selected</span><span class="shortcut-hint">j/k or ↑/↓ move · Space select · a all · Enter confirm · Esc cancel</span><button id="confirm-selection" class="primary">Add selected words →</button></div></div>
         </div>
         <div id="triage-result" class="panel hidden"></div>

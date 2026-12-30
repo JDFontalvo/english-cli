@@ -120,6 +120,17 @@ class Database:
                     content TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS word_contexts (
+                    word TEXT NOT NULL REFERENCES words(word) ON DELETE CASCADE,
+                    context_hash TEXT NOT NULL,
+                    definition TEXT NOT NULL,
+                    example TEXT NOT NULL DEFAULT '',
+                    sentence TEXT NOT NULL,
+                    source_path TEXT NOT NULL,
+                    source_reference TEXT NOT NULL DEFAULT '',
+                    timestamp TEXT NOT NULL,
+                    PRIMARY KEY(word, context_hash)
+                );
                 CREATE TABLE IF NOT EXISTS review_log (
                     id INTEGER PRIMARY KEY,
                     word TEXT NOT NULL REFERENCES words(word) ON DELETE CASCADE,
@@ -247,6 +258,41 @@ class Database:
             )
         elif "examples" in entry:
             connection.execute("DELETE FROM examples WHERE word = ?", (word,))
+        contexts = entry.get("contexts")
+        if contexts is not None:
+            if not isinstance(contexts, dict):
+                raise ValueError(f"Contexts for {word!r} must be an object")
+            for context_hash, context in contexts.items():
+                if not isinstance(context_hash, str) or not isinstance(context, dict):
+                    raise ValueError(f"Invalid context for {word!r}")
+                source = context.get("source", {})
+                if not isinstance(source, dict):
+                    source = {}
+                connection.execute(
+                    """
+                    INSERT INTO word_contexts(
+                        word, context_hash, definition, example, sentence,
+                        source_path, source_reference, timestamp
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(word, context_hash) DO UPDATE SET
+                        definition = excluded.definition,
+                        example = excluded.example,
+                        sentence = excluded.sentence,
+                        source_path = excluded.source_path,
+                        source_reference = excluded.source_reference,
+                        timestamp = excluded.timestamp
+                    """,
+                    (
+                        word,
+                        context_hash,
+                        str(context.get("definition", "")),
+                        str(context.get("example", "")),
+                        str(context.get("sentence", "")),
+                        str(source.get("path", "")),
+                        str(source.get("reference", "")),
+                        str(context.get("timestamp", _now())),
+                    ),
+                )
 
     @staticmethod
     def _save_srs(
@@ -292,6 +338,14 @@ class Database:
         example = connection.execute(
             "SELECT content FROM examples WHERE word = ?", (word,)
         ).fetchone()
+        contexts = connection.execute(
+            """
+            SELECT context_hash, definition, example, sentence, source_path,
+                   source_reference, timestamp
+            FROM word_contexts WHERE word = ? ORDER BY timestamp
+            """,
+            (word,),
+        ).fetchall()
         result: dict[str, Any] = {
             "word": word,
             "definitions": [
@@ -301,6 +355,21 @@ class Database:
         }
         if example:
             result["examples"] = example["content"]
+        if contexts:
+            result["contexts"] = {
+                item["context_hash"]: {
+                    "definition": item["definition"],
+                    "example": item["example"],
+                    "sentence": item["sentence"],
+                    "source": {
+                        "path": item["source_path"],
+                        "reference": item["source_reference"],
+                        "context_hash": item["context_hash"],
+                    },
+                    "timestamp": item["timestamp"],
+                }
+                for item in contexts
+            }
         return result
 
     def get_word(self, word: str) -> dict[str, Any] | None:
@@ -328,6 +397,64 @@ class Database:
             if examples is not None:
                 entry["examples"] = examples
             self._save_word(connection, normalized, entry)
+
+    def save_context(
+        self,
+        word: str,
+        context_hash: str,
+        definition: str,
+        example: str,
+        sentence: str,
+        source_path: str,
+        source_reference: str = "",
+    ) -> dict[str, Any]:
+        normalized = _normalize_word(word)
+        timestamp = _now()
+        with self._connect() as connection:
+            if not connection.execute(
+                "SELECT 1 FROM words WHERE word = ?", (normalized,)
+            ).fetchone():
+                connection.execute(
+                    "INSERT INTO words(word, created_at) VALUES (?, ?)",
+                    (normalized, timestamp),
+                )
+            connection.execute(
+                """
+                INSERT INTO word_contexts(
+                    word, context_hash, definition, example, sentence,
+                    source_path, source_reference, timestamp
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(word, context_hash) DO UPDATE SET
+                    definition = excluded.definition,
+                    example = excluded.example,
+                    sentence = excluded.sentence,
+                    source_path = excluded.source_path,
+                    source_reference = excluded.source_reference,
+                    timestamp = excluded.timestamp
+                """,
+                (
+                    normalized,
+                    context_hash,
+                    definition,
+                    example,
+                    sentence,
+                    source_path,
+                    source_reference,
+                    timestamp,
+                ),
+            )
+        return {
+            "context_hash": context_hash,
+            "definition": definition,
+            "example": example,
+            "sentence": sentence,
+            "source": {
+                "path": source_path,
+                "reference": source_reference,
+                "context_hash": context_hash,
+            },
+            "timestamp": timestamp,
+        }
 
     def word_keys(self) -> set[str]:
         with self._connect() as connection:
@@ -365,6 +492,25 @@ class Database:
         normalized = _normalize_word(word)
         with self._connect() as connection:
             self._save_srs(connection, normalized, state)
+
+    def remove_srs_state(self, word: str) -> bool:
+        normalized = _normalize_word(word)
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT repetitions, interval FROM srs_state WHERE word = ?
+                """,
+                (normalized,),
+            ).fetchone()
+            if row is None:
+                return False
+            if int(row["repetitions"]) != 0 or int(row["interval"]) != 0:
+                return False
+            connection.execute(
+                "DELETE FROM srs_state WHERE word = ?",
+                (normalized,),
+            )
+            return True
 
     def get_srs_cache(self) -> dict[str, dict[str, Any]]:
         with self._connect() as connection:
