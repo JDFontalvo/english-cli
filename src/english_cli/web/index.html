@@ -57,6 +57,11 @@
             </div>
             <button id="export-reading" class="text-button" type="button">Export annotated Markdown</button>
           </div>
+          <div id="interactive-chunk-controls" class="interactive-chunk-controls hidden">
+            <button id="previous-reader-chunk" class="secondary" type="button">← Previous pages</button>
+            <span id="interactive-page-status" aria-live="polite"></span>
+            <button id="next-reader-chunk" class="secondary" type="button">Next pages →</button>
+          </div>
           <div id="interactive-document" class="interactive-document hidden" tabindex="0" aria-label="Interactive reading document"></div>
           <div id="word-popover" class="word-popover hidden" role="dialog" aria-label="Word details"></div>
           <div id="queue-denial" class="queue-denial hidden" role="status" aria-live="polite">

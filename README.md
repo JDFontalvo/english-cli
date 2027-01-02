@@ -40,10 +40,15 @@ settings views.
 Its HTML/CSS/JavaScript frontend communicates with Python through Qt WebChannel.
 The Read & collect view also provides an interactive document reader: known words
 and mastered SM-2 cards remain plain, unknown words receive a deterministic CEFR
-band highlight, hovering shows a baseline meaning, and clicking asks FreeLLMAPI for
-the passage-specific sense. Context queries are stored under `contexts[context_hash]`
-in the shared dictionary record and can be exported as a paragraph-by-paragraph
-Markdown artifact with source provenance.
+band highlight, hovering shows WordNet 3.0 meanings from the bundled local corpus,
+and clicking asks FreeLLMAPI for the passage-specific sense. Context queries are
+stored under `contexts[context_hash]` in the shared dictionary record and can be
+exported as a paragraph-by-paragraph Markdown artifact with source provenance.
+PDF reading opens with the first selected page, then prefetches page-aligned chunks
+targeting 64 KiB of extracted text and at most 10 pages (an individual oversized
+page stays intact). The WebView keeps a byte-weighted LRU cache targeting 1 MiB for
+nearby chunks while retaining the active chunk; previous/next navigation follows
+the original PDF page numbers.
 The reader keeps `j` / `k` or arrow navigation, `Space`, `a`, `Enter`, `q` / `Esc`,
 and Page Up / Page Down. Review keeps the `1`-`4` ratings. The `desktop` extra
 installs PySide6, including Qt WebEngine and WebChannel, plus `keyring` for secure
@@ -85,6 +90,9 @@ review --stats
 reader document.pdf
 english_cli_gui
 ```
+
+The bundled WordNet 3.0 corpus is distributed under the Princeton University license
+in `src/english_cli/data/WORDNET_LICENSE.txt`.
 
 Python module entrypoints are also available:
 

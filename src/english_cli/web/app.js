@@ -11,9 +11,21 @@ const state = {
   revealed: false,
   reviewProcessing: false,
   interactiveDocument: null,
+  interactiveSession: null,
+  interactiveSessionCounter: 0,
+  pendingInteractiveSessionId: null,
+  interactiveChunks: new Map(),
+  interactiveChunkCacheBytes: 0,
+  interactiveChunkHistory: [],
+  interactiveChunkHistoryIndex: -1,
+  interactiveChunkPrefetches: new Set(),
+  pendingInteractiveChunk: null,
   pendingQueueWord: null,
   queueTimer: null,
 };
+
+const INTERACTIVE_CHUNK_CACHE_LIMIT = 1024 * 1024;
+const DEFAULT_PAGE_BYTES_HINT = 6 * 1024;
 
 const titles = {
   home: "Welcome back",
@@ -193,16 +205,126 @@ function selectedBands() {
   return [...document.querySelectorAll("#cefr-bands input:checked")].map((input) => input.value);
 }
 
-function renderInteractiveDocument(payload) {
+function cacheInteractiveChunk(payload) {
+  const chunk = payload.chunk;
+  if (!chunk) return;
+  const key = chunk.start_page;
+  const size = new TextEncoder().encode(JSON.stringify(payload)).length;
+  const previous = state.interactiveChunks.get(key);
+  if (previous) state.interactiveChunkCacheBytes -= previous.size;
+  state.interactiveChunks.set(key, { payload, size, lastUsed: Date.now() });
+  state.interactiveChunkCacheBytes += size;
+
+  while (state.interactiveChunkCacheBytes > INTERACTIVE_CHUNK_CACHE_LIMIT) {
+    const activeStart = state.interactiveDocument?.chunk?.start_page;
+    const candidates = [...state.interactiveChunks.entries()]
+      .filter(([start]) => start !== activeStart)
+      .sort((left, right) => left[1].lastUsed - right[1].lastUsed);
+    if (!candidates.length) break;
+    const [evictedStart, evicted] = candidates[0];
+    state.interactiveChunks.delete(evictedStart);
+    state.interactiveChunkCacheBytes -= evicted.size;
+  }
+}
+
+function chunkRequest(startPage, pageBytesHint) {
+  const session = state.interactiveSession;
+  return {
+    path: session.path,
+    range_start: session.rangeStart,
+    range_end: session.rangeEnd,
+    start_page: startPage,
+    page_bytes_hint: pageBytesHint || DEFAULT_PAGE_BYTES_HINT,
+    session_id: session.id,
+  };
+}
+
+function prefetchNextInteractiveChunk(payload) {
+  const chunk = payload.chunk;
+  if (!chunk?.has_next) return;
+  const startPage = chunk.end_page + 1;
+  if (state.interactiveChunks.has(startPage) || state.interactiveChunkPrefetches.has(startPage)) return;
+  state.interactiveChunkPrefetches.add(startPage);
+  state.backend.prefetchInteractiveChunk(JSON.stringify(
+    chunkRequest(startPage, chunk.average_page_bytes),
+  ));
+}
+
+function activateInteractiveChunk(payload, addToHistory = true) {
+  const chunk = payload.chunk;
+  if (chunk) {
+    cacheInteractiveChunk(payload);
+    if (addToHistory) {
+      const currentIndex = state.interactiveChunkHistoryIndex;
+      const previousHistoryItem = state.interactiveChunkHistory[currentIndex - 1];
+      const nextHistoryItem = state.interactiveChunkHistory[currentIndex + 1];
+      if (previousHistoryItem?.start_page === chunk.start_page) {
+        state.interactiveChunkHistoryIndex -= 1;
+      } else if (nextHistoryItem?.start_page === chunk.start_page) {
+        state.interactiveChunkHistoryIndex += 1;
+      } else {
+        state.interactiveChunkHistory = state.interactiveChunkHistory.slice(0, currentIndex + 1);
+        state.interactiveChunkHistory.push({
+          start_page: chunk.start_page,
+          average_page_bytes: chunk.average_page_bytes,
+        });
+        state.interactiveChunkHistoryIndex = state.interactiveChunkHistory.length - 1;
+      }
+    }
+  }
   state.interactiveDocument = payload;
+  renderInteractiveDocument(payload);
+  prefetchNextInteractiveChunk(payload);
+}
+
+function requestInteractiveChunk(startPage, pageBytesHint) {
+  const cached = state.interactiveChunks.get(startPage);
+  if (cached) {
+    cached.lastUsed = Date.now();
+    activateInteractiveChunk(cached.payload);
+    return;
+  }
+  if (state.interactiveChunkPrefetches.has(startPage)) {
+    state.pendingInteractiveChunk = startPage;
+    showStatus("Preparing the next pages…");
+    return;
+  }
+  state.pendingInteractiveChunk = startPage;
+  showStatus("Loading the next pages…");
+  state.backend.loadInteractiveChunk(JSON.stringify(chunkRequest(startPage, pageBytesHint)));
+}
+
+function navigateInteractiveChunk(direction) {
+  const chunk = state.interactiveDocument?.chunk;
+  if (!chunk) return;
+  if (direction < 0) {
+    if (state.interactiveChunkHistoryIndex <= 0) return;
+    const previous = state.interactiveChunkHistory[state.interactiveChunkHistoryIndex - 1];
+    requestInteractiveChunk(previous.start_page, previous.average_page_bytes);
+  } else if (chunk.has_next) {
+    requestInteractiveChunk(chunk.end_page + 1, chunk.average_page_bytes);
+  }
+}
+
+function renderInteractiveDocument(payload) {
   const container = element("interactive-document");
   container.replaceChildren();
+  container.scrollTop = 0;
   container.classList.remove("hidden");
   const bands = selectedBands();
+  let currentPage = null;
   (payload.paragraphs || []).forEach((paragraph) => {
+    if (paragraph.page_number && paragraph.page_number !== currentPage) {
+      currentPage = paragraph.page_number;
+      const heading = document.createElement("h4");
+      heading.className = "interactive-page-heading";
+      heading.textContent = `PAGE ${currentPage}`;
+      container.append(heading);
+    }
     const block = document.createElement("div");
     block.className = "reading-paragraph";
     block.dataset.paragraph = String(paragraph.number);
+    if (paragraph.page_number) block.dataset.page = String(paragraph.page_number);
     const parts = paragraph.text.split(/(\b[A-Za-z][A-Za-z'-]{2,}\b)/g);
     parts.forEach((part) => {
       const details = payload.highlighted[part.toLowerCase()];
@@ -228,19 +350,58 @@ function renderInteractiveDocument(payload) {
     });
     container.append(block);
   });
+  if (!payload.paragraphs?.length) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = "No selectable text was extracted from these pages.";
+    container.append(empty);
+  }
+  const controls = element("interactive-chunk-controls");
+  if (payload.chunk) {
+    const chunk = payload.chunk;
+    controls.classList.remove("hidden");
+    element("interactive-page-status").textContent =
+      `Pages ${chunk.start_page}–${chunk.end_page} of ${chunk.total_pages}`;
+    element("previous-reader-chunk").disabled = state.interactiveChunkHistoryIndex <= 0;
+    element("next-reader-chunk").disabled = !chunk.has_next;
+  } else {
+    controls.classList.add("hidden");
+  }
 }
 
 function showWordPopover(target, details, lookupInContext = false) {
   const popover = element("word-popover");
   popover.replaceChildren();
   popover.classList.remove("hidden");
-  popover.style.left = `${Math.min(window.innerWidth - 330, Math.max(12, target.getBoundingClientRect().left))}px`;
-  popover.style.top = `${target.getBoundingClientRect().bottom + 8}px`;
+  const targetRect = target.getBoundingClientRect();
+  const maxPopoverHeight = Math.min(window.innerHeight * 0.65, 500);
+  popover.style.left = `${Math.min(window.innerWidth - 330, Math.max(12, targetRect.left))}px`;
+  popover.style.top = targetRect.bottom + maxPopoverHeight + 8 <= window.innerHeight
+    ? `${targetRect.bottom + 8}px`
+    : `${Math.max(12, targetRect.top - maxPopoverHeight - 8)}px`;
   const title = document.createElement("strong");
   title.textContent = `${details.word} · ${details.cefr}`;
-  const meaning = document.createElement("p");
-  meaning.textContent = details.basic_definition || "Baseline meaning not cached.";
-  popover.append(title, meaning);
+  const meanings = details.basic_definitions || [];
+  if (meanings.length) {
+    const list = document.createElement("ol");
+    list.className = "definition-list";
+    meanings.forEach((item) => {
+      const row = document.createElement("li");
+      if (item.pos) {
+        const partOfSpeech = document.createElement("span");
+        partOfSpeech.className = "pos";
+        partOfSpeech.textContent = item.pos;
+        row.append(partOfSpeech);
+      }
+      row.append(document.createTextNode(item.definition));
+      list.append(row);
+    });
+    popover.append(title, list);
+  } else {
+    const meaning = document.createElement("p");
+    meaning.textContent = details.basic_definition || "Baseline meaning not cached.";
+    popover.append(title, meaning);
+  }
   if (lookupInContext) {
     const paragraph = target.closest(".reading-paragraph");
     const sentence = paragraph?.textContent || "";
@@ -254,7 +415,10 @@ function showWordPopover(target, details, lookupInContext = false) {
       word: details.word,
       sentence,
       source_path: state.interactiveDocument.source_path,
-      source_reference: `Paragraph ${paragraph?.dataset.paragraph || 1}`,
+      source_reference: paragraph?.dataset.page
+        ? `Page ${paragraph.dataset.page}, paragraph ${paragraph.dataset.paragraph || 1}`
+        : `Paragraph ${paragraph?.dataset.paragraph || 1}`,
+      baseline_meanings: meanings.map((item) => item.definition),
     }));
   } else {
     const button = document.createElement("button");
@@ -470,6 +634,10 @@ function onBackendEvent(name, payloadText) {
   }
   if (name.endsWith(".error")) {
     if (name === "review.error") state.reviewProcessing = false;
+    if (name.startsWith("interactive-chunk")) {
+      state.pendingInteractiveChunk = null;
+      state.interactiveChunkPrefetches.clear();
+    }
     if (name === "recall.error") {
       const reveal = element("reveal-meaning");
       if (reveal) {
@@ -484,8 +652,33 @@ function onBackendEvent(name, payloadText) {
     renderWord(payload);
     showStatus(`Loaded ${payload.word}.`);
   } else if (name === "interactive-document") {
-    renderInteractiveDocument(payload);
+    if (payload.session_id !== state.pendingInteractiveSessionId) return;
+    state.interactiveChunks.clear();
+    state.interactiveChunkCacheBytes = 0;
+    state.interactiveChunkHistory = [];
+    state.interactiveChunkHistoryIndex = -1;
+    state.interactiveChunkPrefetches.clear();
+    state.pendingInteractiveChunk = null;
+    const chunk = payload.chunk;
+    state.interactiveSession = {
+      id: payload.session_id,
+      path: payload.source_path,
+      rangeStart: chunk?.range_start ?? payload.page_from ?? 1,
+      rangeEnd: chunk?.range_end ?? payload.page_to ?? chunk?.total_pages,
+      pageFrom: payload.page_from,
+      pageTo: payload.page_to,
+    };
+    activateInteractiveChunk(payload);
     showStatus(`Opened ${payload.label} in the interactive reader.`);
+  } else if (name === "interactive-chunk" || name === "interactive-chunk-prefetch") {
+    if (payload.session_id !== state.interactiveSession?.id) return;
+    const startPage = payload.chunk.start_page;
+    state.interactiveChunkPrefetches.delete(startPage);
+    cacheInteractiveChunk(payload);
+    if (state.pendingInteractiveChunk === startPage) {
+      state.pendingInteractiveChunk = null;
+      activateInteractiveChunk(payload);
+    }
   } else if (name === "context") {
     const popover = element("word-popover");
     popover.replaceChildren();
@@ -597,12 +790,17 @@ function bindInterface() {
     }
     showStatus("Opening the interactive reader…");
     const integerOption = (id) => element(id).value ? Number(element(id).value) : null;
+    state.pendingInteractiveSessionId =
+      `${Date.now()}-${++state.interactiveSessionCounter}`;
     state.backend.loadInteractiveDocument(JSON.stringify({
       path,
       page_from: integerOption("page-from"),
       page_to: integerOption("page-to"),
+      session_id: state.pendingInteractiveSessionId,
     }));
   });
+  element("previous-reader-chunk").addEventListener("click", () => navigateInteractiveChunk(-1));
+  element("next-reader-chunk").addEventListener("click", () => navigateInteractiveChunk(1));
   document.querySelectorAll("#cefr-bands input").forEach((input) => {
     input.addEventListener("change", () => {
       if (state.interactiveDocument) renderInteractiveDocument(state.interactiveDocument);
@@ -615,8 +813,8 @@ function bindInterface() {
     }
     state.backend.exportInteractiveMarkdown(JSON.stringify({
       source_path: state.interactiveDocument.source_path,
-      label: state.interactiveDocument.label,
-      paragraphs: state.interactiveDocument.paragraphs,
+      page_from: state.interactiveSession?.pageFrom ?? null,
+      page_to: state.interactiveSession?.pageTo ?? null,
       bands: selectedBands(),
     }));
   });

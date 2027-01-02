@@ -1,6 +1,6 @@
 import datetime
 
-from english_cli import services
+from english_cli import reading, services
 from english_cli.storage import Database
 
 
@@ -127,6 +127,28 @@ def test_context_lookup_and_review_queue(tmp_path, monkeypatch):
     assert database.get_srs_state("arduous") is None
 
 
+def test_context_lookup_uses_wordnet_candidate_meanings(tmp_path, monkeypatch):
+    database = Database(tmp_path / "english.sqlite3", tmp_path / "no-cache")
+    prompts = []
+
+    def fake_llm(prompt, **kwargs):
+        prompts.append(prompt)
+        return "Definition: A financial institution.\nExample: She went to the bank."
+
+    monkeypatch.setattr(services, "ask_llm", fake_llm)
+    services.lookup_context(
+        "bank",
+        "She went to the bank to deposit her paycheck.",
+        "/tmp/book.pdf",
+        "Page 1, paragraph 1",
+        database,
+        baseline_meanings=["A financial institution that accepts deposits."],
+    )
+
+    assert "A financial institution that accepts deposits." in prompts[0]
+    assert "Use the reference meanings as candidate senses" in prompts[0]
+
+
 def test_interactive_export_is_structured_by_paragraph(tmp_path):
     database = Database(tmp_path / "english.sqlite3", tmp_path / "no-cache")
     database.save_word("amber", [{"definition": "A golden-brown color"}])
@@ -143,3 +165,76 @@ def test_interactive_export_is_structured_by_paragraph(tmp_path):
     assert "### Basic Meanings (Paragraph 1)" in export["markdown"]
     assert "<span style=\"background:" in export["markdown"]
     assert "**amber** `B1`" in export["markdown"]
+
+
+def test_interactive_reader_starts_with_one_pdf_page(tmp_path, monkeypatch):
+    database = Database(tmp_path / "english.sqlite3", tmp_path / "no-cache")
+    document = tmp_path / "reading.pdf"
+    document.write_bytes(b"pdf placeholder")
+    monkeypatch.setattr(reading, "pdf_page_count", lambda path: 12)
+    monkeypatch.setattr(
+        reading,
+        "extract_pdf_pages",
+        lambda path, start, end: ["An amber light filled the room."],
+    )
+
+    result = services.load_interactive_document(str(document), database=database)
+
+    assert result["chunk"]["start_page"] == 1
+    assert result["chunk"]["end_page"] == 1
+    assert result["chunk"]["has_next"] is True
+    assert result["paragraphs"][0]["page_number"] == 1
+    assert result["highlighted"]["amber"]["basic_definitions"]
+
+
+def test_interactive_chunk_caps_actual_text_weight_and_page_range(tmp_path, monkeypatch):
+    database = Database(tmp_path / "english.sqlite3", tmp_path / "no-cache")
+    document = tmp_path / "reading.pdf"
+    document.write_bytes(b"pdf placeholder")
+    monkeypatch.setattr(reading, "pdf_page_count", lambda path: 20)
+    monkeypatch.setattr(
+        reading,
+        "extract_pdf_pages",
+        lambda path, start, end: ["amber" + " the" * 4200 for _ in range(end - start + 1)],
+    )
+
+    result = services.load_interactive_chunk(
+        str(document),
+        range_start=2,
+        range_end=20,
+        start_page=2,
+        page_bytes_hint=16 * 1024,
+        database=database,
+    )
+
+    assert result["chunk"]["start_page"] == 2
+    assert result["chunk"]["end_page"] == 4
+    assert result["chunk"]["text_bytes"] <= 64 * 1024
+    assert result["chunk"]["has_next"] is True
+
+
+def test_document_export_keeps_all_selected_pdf_pages(tmp_path, monkeypatch):
+    database = Database(tmp_path / "english.sqlite3", tmp_path / "no-cache")
+    document = tmp_path / "reading.pdf"
+    document.write_bytes(b"pdf placeholder")
+    monkeypatch.setattr(reading, "pdf_page_count", lambda path: 3)
+    monkeypatch.setattr(
+        reading,
+        "extract_pdf_pages",
+        lambda path, start, end: [
+            "Amber light.",
+            "Resilient branches.",
+            "Solitude helps.",
+        ],
+    )
+
+    result = services.export_document_markdown(
+        str(document),
+        page_from=1,
+        page_to=3,
+        bands=["A1", "A2", "B1", "B2", "C1", "C1+"],
+        database=database,
+    )
+
+    assert "## Page 1 · Paragraph 1" in result["markdown"]
+    assert "## Page 3 · Paragraph 3" in result["markdown"]

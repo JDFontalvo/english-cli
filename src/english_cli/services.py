@@ -19,9 +19,11 @@ from .pdf_adapter import extract_text
 from .sm2 import due_date, update_sm2
 from .storage import Database, default_database
 from .reading import (
+    build_interactive_chunk,
     build_interactive_document,
     context_hash,
     export_markdown,
+    load_document_paragraphs,
 )
 
 
@@ -335,12 +337,31 @@ def load_interactive_document(
     )
 
 
+def load_interactive_chunk(
+    file_path: str,
+    range_start: int,
+    range_end: int,
+    start_page: int,
+    page_bytes_hint: int,
+    database: Database | None = None,
+) -> dict[str, Any]:
+    return build_interactive_chunk(
+        file_path,
+        range_start,
+        range_end,
+        start_page,
+        page_bytes_hint,
+        database or default_database(),
+    )
+
+
 def lookup_context(
     word: str,
     sentence: str,
     source_path: str,
     source_reference: str = "",
     database: Database | None = None,
+    baseline_meanings: list[str] | None = None,
 ) -> dict[str, Any]:
     normalized = word.strip().lower()
     context_sentence = sentence.strip()
@@ -351,8 +372,10 @@ def lookup_context(
     store = database or default_database()
     hash_value = context_hash(source_path, source_reference, context_sentence)
     entry = store.get_word(normalized)
-    reference = ""
-    if entry and entry.get("definitions"):
+    reference = "; ".join(
+        meaning.strip() for meaning in (baseline_meanings or []) if meaning.strip()
+    )
+    if not reference and entry and entry.get("definitions"):
         reference = "; ".join(
             item["definition"] for item in entry["definitions"][:3]
         )
@@ -362,6 +385,7 @@ def lookup_context(
         f"Sentence: '{context_sentence}'. "
         f"Source: '{source_reference or source_path}'. "
         f"Baseline meaning: '{reference or 'not cached'}'. "
+        "Use the reference meanings as candidate senses when available. "
         "Explain the passage-specific sense in 1-2 concise English sentences, "
         "then provide one natural English example sentence. "
         "Use exactly:\nDefinition: ...\nExample: ..."
@@ -446,3 +470,21 @@ def export_interactive_markdown(
         store,
     )
     return {"markdown": markdown}
+
+
+def export_document_markdown(
+    file_path: str,
+    page_from: int | None,
+    page_to: int | None,
+    bands: list[str],
+    database: Database | None = None,
+) -> dict[str, str]:
+    path = Path(file_path).expanduser()
+    paragraphs = load_document_paragraphs(str(path), page_from, page_to)
+    return export_interactive_markdown(
+        str(path.resolve()),
+        path.name,
+        paragraphs,
+        bands,
+        database,
+    )

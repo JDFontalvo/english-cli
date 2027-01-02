@@ -8,7 +8,7 @@ root = Path(SPECPATH)
 keyring_datas, keyring_backends = collect_entry_point("keyring.backends")
 datas = collect_data_files(
     "english_cli",
-    includes=["assets/*.svg", "web/*.html", "web/*.css", "web/*.js"],
+    includes=["assets/*.svg", "data/*.txt", "data/*.zip", "web/*.html", "web/*.css", "web/*.js"],
 ) + keyring_datas
 
 a = Analysis(

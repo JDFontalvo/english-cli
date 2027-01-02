@@ -32,10 +32,12 @@ from .services import (
     complete_triage,
     due_cards,
     evaluate_recall,
+    export_document_markdown,
     extract_candidates,
     deny_review_word,
     export_interactive_markdown,
     get_statistics,
+    load_interactive_chunk,
     load_interactive_document,
     lookup_context,
     lookup_word,
@@ -176,17 +178,64 @@ class Backend(QObject):
                 value = options.get(key)
                 if value is not None and type(value) is not int:
                     raise ValueError(f"{key.replace('_', ' ')} must be a whole number")
+            session_id = options.get("session_id")
+            if not isinstance(session_id, str) or not session_id:
+                raise ValueError("Reader session id is required")
             self._submit(
                 "interactive-document",
-                lambda: load_interactive_document(
-                    options["path"],
-                    page_from=options.get("page_from"),
-                    page_to=options.get("page_to"),
-                    database=self.database,
-                ),
+                lambda: {
+                    **load_interactive_document(
+                        options["path"],
+                        page_from=options.get("page_from"),
+                        page_to=options.get("page_to"),
+                        database=self.database,
+                    ),
+                    "session_id": session_id,
+                },
             )
         except (json.JSONDecodeError, TypeError, ValueError) as exc:
             self._invalid_payload("interactive-document", exc)
+
+    @Slot(str)
+    def loadInteractiveChunk(self, options_json: str) -> None:
+        self._load_interactive_chunk(options_json, "interactive-chunk")
+
+    @Slot(str)
+    def prefetchInteractiveChunk(self, options_json: str) -> None:
+        self._load_interactive_chunk(options_json, "interactive-chunk-prefetch")
+
+    def _load_interactive_chunk(self, options_json: str, event_name: str) -> None:
+        try:
+            options = json.loads(options_json)
+            if not isinstance(options, dict) or not isinstance(options.get("path"), str):
+                raise ValueError("Choose a PDF first")
+            for key in (
+                "range_start",
+                "range_end",
+                "start_page",
+                "page_bytes_hint",
+            ):
+                if type(options.get(key)) is not int:
+                    raise ValueError(f"{key.replace('_', ' ')} must be a whole number")
+            session_id = options.get("session_id")
+            if not isinstance(session_id, str) or not session_id:
+                raise ValueError("Reader session id is required")
+            self._submit(
+                event_name,
+                lambda: {
+                    **load_interactive_chunk(
+                        options["path"],
+                        options["range_start"],
+                        options["range_end"],
+                        options["start_page"],
+                        options["page_bytes_hint"],
+                        database=self.database,
+                    ),
+                    "session_id": session_id,
+                },
+            )
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            self._invalid_payload(event_name, exc)
 
     @Slot(str)
     def lookupContext(self, options_json: str) -> None:
@@ -197,6 +246,11 @@ class Backend(QObject):
             for key in ("word", "sentence", "source_path"):
                 if not isinstance(options.get(key), str):
                     raise ValueError(f"{key.replace('_', ' ')} must be text")
+            baseline_meanings = options.get("baseline_meanings", [])
+            if not isinstance(baseline_meanings, list) or not all(
+                isinstance(meaning, str) for meaning in baseline_meanings
+            ):
+                raise ValueError("Baseline meanings must be a list of text")
             self._submit(
                 "context",
                 lambda: lookup_context(
@@ -205,6 +259,7 @@ class Backend(QObject):
                     options["source_path"],
                     options.get("source_reference", ""),
                     database=self.database,
+                    baseline_meanings=baseline_meanings,
                 ),
             )
         except (json.JSONDecodeError, TypeError, ValueError) as exc:
@@ -242,20 +297,40 @@ class Backend(QObject):
             options = json.loads(options_json)
             if not isinstance(options, dict):
                 raise ValueError("Invalid export request")
-            paragraphs = options.get("paragraphs")
             bands = options.get("bands")
-            if not isinstance(paragraphs, list) or not isinstance(bands, list):
-                raise ValueError("Export needs paragraphs and CEFR bands")
-            self._submit(
-                "interactive-export",
-                lambda: export_interactive_markdown(
-                    str(options.get("source_path", "")),
-                    str(options.get("label", "Reading Export")),
-                    paragraphs,
-                    bands,
-                    database=self.database,
-                ),
-            )
+            if not isinstance(bands, list) or not all(
+                isinstance(band, str) for band in bands
+            ):
+                raise ValueError("Export needs CEFR bands")
+            if isinstance(options.get("paragraphs"), list):
+                self._submit(
+                    "interactive-export",
+                    lambda: export_interactive_markdown(
+                        str(options.get("source_path", "")),
+                        str(options.get("label", "Reading Export")),
+                        options["paragraphs"],
+                        bands,
+                        database=self.database,
+                    ),
+                )
+            else:
+                source_path = options.get("source_path")
+                if not isinstance(source_path, str) or not source_path:
+                    raise ValueError("Export needs a document path")
+                for key in ("page_from", "page_to"):
+                    value = options.get(key)
+                    if value is not None and type(value) is not int:
+                        raise ValueError(f"{key.replace('_', ' ')} must be a whole number")
+                self._submit(
+                    "interactive-export",
+                    lambda: export_document_markdown(
+                        source_path,
+                        options.get("page_from"),
+                        options.get("page_to"),
+                        bands,
+                        self.database,
+                    ),
+                )
         except (json.JSONDecodeError, TypeError, ValueError) as exc:
             self._invalid_payload("interactive-export", exc)
 
